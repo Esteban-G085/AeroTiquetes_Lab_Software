@@ -141,6 +141,11 @@ class Vuelo(Base):
         ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True
     )
 
+    promociones: Mapped[list["Promocion"]] = relationship(
+        "Promocion", primaryjoin="and_(Vuelo.id == Promocion.id_vuelo, Promocion.activa == True)",
+        viewonly=True, lazy="selectin"
+    )
+
     origen: Mapped[Ciudad] = relationship(foreign_keys=[id_origen], lazy="joined")
     destino: Mapped[Ciudad] = relationship(foreign_keys=[id_destino], lazy="joined")
 
@@ -219,3 +224,29 @@ class Asiento(Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Asiento {self.numero} {self.clase.value} {self.estado.value}>"
+
+
+# Agregar al final de models.py. Los imports adicionales son intencionales.
+from sqlalchemy import Index, text, true
+
+
+class Promocion(Base):
+    """Historial de descuentos por vuelo (HU25)."""
+
+    __tablename__ = "promocion"
+    __table_args__ = (
+        CheckConstraint("porcentaje BETWEEN 1 AND 100", name="ck_promocion_porcentaje"),
+        Index("uq_promocion_vuelo_activa", "id_vuelo", unique=True,
+              postgresql_where=text("activa"), sqlite_where=text("activa")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_vuelo: Mapped[int] = mapped_column(
+        ForeignKey("vuelo.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    id_administrador: Mapped[int | None] = mapped_column(
+        ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True
+    )
+    porcentaje: Mapped[int] = mapped_column(Integer, nullable=False)
+    creada_en: Mapped[datetime] = mapped_column(FechaUTC, nullable=False, server_default=func.now())
+    activa: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())

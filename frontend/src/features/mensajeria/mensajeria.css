@@ -1,0 +1,22 @@
+/* Estilos del módulo de mensajería (F2, HU32/HU33). Prefijo ms- (ver features/README.md). */
+
+.ms-page { display: grid; gap: 1rem; }
+.ms-estado { color: var(--at-muted); }
+.ms-estado__titulo { margin: 0 0 .35rem; font-size: 1.1rem; color: var(--at-blue-800); }
+
+.ms-lista { display: grid; gap: 1rem; }
+.ms-lista__count { margin: 0; color: var(--at-muted); font-size: var(--at-text-sm); }
+
+.ms-card { display: grid; gap: .8rem; }
+.ms-card__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: .75rem; }
+.ms-card__asunto { margin: 0; font-size: 1.1rem; color: var(--at-blue-800); }
+.ms-card__meta { margin: .15rem 0 0; color: var(--at-muted); font-size: var(--at-text-xs); }
+.ms-card__contenido { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ms-card__respuestas { display: grid; gap: .6rem; padding: .9rem 1rem; border-radius: var(--at-radius); background: var(--at-blue-50); }
+.ms-respuesta { padding-left: .8rem; border-left: 3px solid var(--at-blue-300); }
+.ms-respuesta__contenido { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ms-card__form { display: grid; gap: .35rem; border-top: 1px solid var(--at-line); padding-top: .8rem; }
+.ms-card__form textarea { width: 100%; }
+.ms-card__acciones { display: flex; justify-content: flex-end; margin-top: .35rem; }

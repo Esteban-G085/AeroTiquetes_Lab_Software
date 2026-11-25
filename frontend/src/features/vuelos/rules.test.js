@@ -1,6 +1,6 @@
 import {
-  evaluarCancelacion, evaluarEdicion, payloadEditarVuelo, payloadVuelo, partesEnZona,
-  validarMotivo, validarVuelo, valoresDesdeVuelo,
+  evaluarCancelacion, evaluarEdicion, evaluarPromocion, payloadEditarVuelo, payloadVuelo,
+  partesEnZona, precioConDescuento, validarMotivo, validarPromocion, validarVuelo, valoresDesdeVuelo,
 } from './rules'
 
 const H = 3_600_000
@@ -96,6 +96,31 @@ describe('evaluarEdicion (HU20: no sucedido, sin tiquetes vendidos, no realizado
   it('un vuelo sucedido, realizado, cancelado o con salida_utc pasada no se puede editar', () => {
     for (const estado of ['sucedido', 'realizado', 'cancelado']) expect(evaluarEdicion(vuelo({ estado })).puede).toBe(false)
     expect(evaluarEdicion(vuelo({ salida_utc: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
+  })
+})
+
+describe('promociones (HU25)', () => {
+  it('acepta porcentajes enteros de 1 a 100', () => {
+    expect(validarPromocion('1')).toBeNull()
+    expect(validarPromocion('25')).toBeNull()
+    expect(validarPromocion('100')).toBeNull()
+  })
+  it('rechaza vacío, no entero y fuera de rango', () => {
+    expect(validarPromocion('')).toBeTruthy()
+    expect(validarPromocion('12.5')).toMatch(/entero/)
+    expect(validarPromocion('0')).toMatch(/entre 1 y 100/)
+    expect(validarPromocion('101')).toMatch(/entre 1 y 100/)
+  })
+  it('calcula el precio con descuento en COP', () => {
+    expect(precioConDescuento(200000, 25)).toBe(150000)
+    expect(precioConDescuento(400000, 100)).toBe(0)
+  })
+  it('solo promociona vuelos programados con salida futura', () => {
+    expect(evaluarPromocion(vuelo())).toEqual({ puede: true, motivo: null })
+    for (const estado of ['cancelado', 'realizado', 'sucedido']) {
+      expect(evaluarPromocion(vuelo({ estado })).puede).toBe(false)
+    }
+    expect(evaluarPromocion(vuelo({ salida_utc: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
   })
 })
 

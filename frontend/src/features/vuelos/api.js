@@ -9,6 +9,8 @@ import { http } from '@/services/http'
 //     `fecha` y `hora` son HORA DE COLOMBIA (America/Bogota); el tipo se deduce de las ciudades.
 //   PATCH /admin/vuelos/{id}/cancelar
 //   GET  /admin/vuelos/realizados
+//   POST /admin/vuelos/{id}/promocion  { porcentaje }  (HU25)
+//   DELETE /admin/vuelos/{id}/promocion                (HU25)
 // El backend genera el código consecutivo, la hora de llegada y los cupos por clase (D3, D4).
 
 const sinVaciar = (obj) =>
@@ -58,6 +60,17 @@ export async function cancelarVuelo(id, motivo = '') {
     motivo ? { motivo } : {},
   )
   return data
+}
+
+/** HU25 — Aplicar o reemplazar la promoción activa de un vuelo (1–100 %). */
+export async function aplicarPromocion(id, porcentaje) {
+  const { data } = await http.post(`/admin/vuelos/${encodeURIComponent(id)}/promocion`, { porcentaje })
+  return data
+}
+
+/** HU25 — Retirar la promoción activa de un vuelo (idempotente, 204). */
+export async function desactivarPromocion(id) {
+  await http.delete(`/admin/vuelos/${encodeURIComponent(id)}/promocion`)
 }
 
 /** HU14 — Listar vuelos realizados o sucedidos. */

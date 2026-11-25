@@ -14,6 +14,8 @@ export const estadoVuelo = (e) => ESTADOS_VUELO[e] ?? { label: e, tone: 'neutral
 export const DURACION_MIN = 10        // minutos
 export const DURACION_MAX = 1440      // 24 h
 export const PRECIO_MAX = 100_000_000
+export const PROMOCION_MIN = 1        // HU25: porcentaje entero de descuento
+export const PROMOCION_MAX = 100
 
 /** Causas prefijadas de cancelación (HU13). El valor enviado al backend es el código, no la etiqueta. */
 export const MOTIVOS_CANCELACION = [
@@ -162,4 +164,30 @@ export const validarMotivo = (codigo, requerido) => {
   const valor = String(codigo ?? '').trim()
   if (!valor) return requerido ? 'Selecciona la causa de la cancelación.' : null
   return MOTIVOS_CANCELACION.some((m) => m.value === valor) ? null : 'Selecciona una causa válida.'
+}
+
+/** HU25 — El descuento es un entero de 1 a 100; el backend valida lo mismo. */
+export const validarPromocion = (valor) => {
+  const texto = String(valor ?? '').trim()
+  if (!texto) return REQUIRED
+  if (!/^\d+$/.test(texto)) return 'Escribe un porcentaje entero.'
+  const numero = Number(texto)
+  if (numero < PROMOCION_MIN || numero > PROMOCION_MAX) {
+    return `El porcentaje debe estar entre ${PROMOCION_MIN} y ${PROMOCION_MAX}.`
+  }
+  return null
+}
+
+/** Precio en COP con el descuento aplicado; el backend redondea al peso más cercano. */
+export const precioConDescuento = (base, porcentaje) =>
+  Math.round((Number(base) || 0) * (1 - (Number(porcentaje) || 0) / 100))
+
+/** HU25 — Solo se promocionan vuelos programados con salida futura. */
+export function evaluarPromocion(vuelo, ahora = Date.now()) {
+  const salida = Date.parse(salidaDe(vuelo))
+  if (vuelo?.estado === 'cancelado') return { puede: false, motivo: 'Este vuelo está cancelado y no admite promociones.' }
+  if (vuelo?.estado === 'realizado' || vuelo?.estado === 'sucedido' || (Number.isFinite(salida) && salida <= ahora)) {
+    return { puede: false, motivo: 'Las promociones solo aplican a vuelos programados con salida futura.' }
+  }
+  return { puede: true, motivo: null }
 }

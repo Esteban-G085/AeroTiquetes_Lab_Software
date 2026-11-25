@@ -5,7 +5,7 @@ Lectura (B2-06, B2-07) y programacion (B2-05) sobre la base de datos.
 
 Contrato: `frontend/docs/CONTRATO_VUELOS.md`.
 """
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Response, status
 
 from app.core.deps import DbSession, require_roles
 from app.core.errors import AppError
@@ -200,3 +200,39 @@ def programar_vuelo(
     for gancho in service.TRAS_PROGRAMAR_VUELO:
         background_tasks.add_task(gancho, vuelo.id)
     return respuesta
+
+
+# ---------------------------------------------------------------------------
+# Promociones (HU25, B2-17). El precio con descuento no modifica `vuelo.costo`.
+# ---------------------------------------------------------------------------
+from app.modules.vuelos import promocion_service
+from app.modules.vuelos.promocion_schemas import PromocionIn, PromocionOut
+
+
+@router.post(
+    "/admin/vuelos/{id}/promocion",
+    response_model=PromocionOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Administracion de vuelos"],
+)
+def aplicar_promocion_vuelo(
+    id: int,
+    datos: PromocionIn,
+    db: DbSession,
+    administrador=Depends(require_roles("administrador")),
+):
+    return promocion_service.aplicar_promocion(
+        db, id, administrador.id, datos.porcentaje
+    )
+
+
+@router.delete(
+    "/admin/vuelos/{id}/promocion",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    tags=["Administracion de vuelos"],
+    dependencies=[_SOLO_ADMIN],
+)
+def desactivar_promocion_vuelo(id: int, db: DbSession):
+    promocion_service.desactivar_promocion(db, id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -19,7 +19,7 @@ from app.core.errors import AppError
 from app.core.security import TokenError, decode_access_token
 from app.core.validators import clean_positive_int
 from app.modules.vuelos import service
-from app.modules.vuelos.schemas import ClaseVuelo, OrdenVuelos, PaginaVuelos, VueloOut
+from app.modules.vuelos.schemas import ClaseVuelo, OrdenVuelos, PaginaVuelos, VueloOut, vuelo_con_promocion
 
 router = APIRouter(tags=["Busqueda de vuelos"])
 
@@ -102,4 +102,4 @@ def detalle_vuelo(id: int, db: DbSession):
     vuelo = service.consultar_vuelo(db, id)
     if vuelo is None:
         raise AppError("El vuelo no existe.", status_code=status.HTTP_404_NOT_FOUND, code="vuelo_no_encontrado")
-    return VueloOut.model_validate(vuelo)
+    return vuelo_con_promocion(vuelo)

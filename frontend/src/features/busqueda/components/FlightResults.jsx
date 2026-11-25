@@ -3,6 +3,7 @@ import { EmptyState } from '@/components/feedback'
 import { FlightCard } from '@/components/travel'
 import { TIPO_LABEL } from '@/domain/estados'
 import { disponibilidadTexto } from '@/domain/vuelo'
+import { formatPrice } from '@/utils/format'
 
 /**
  * Resultados de la búsqueda (HU5). Muestra TODOS los vuelos programados con salida futura
@@ -44,8 +45,15 @@ export default function FlightResults({ vuelos = [], clase = '', huboBusqueda = 
               vuelo.precio_efectivo ??
               (clase === 'primera' ? (vuelo.costo_primera ?? vuelo.costo) : vuelo.costo)
             }
+            etiqueta={Number(vuelo.promocion_porcentaje ?? 0) > 0
+              ? `${vuelo.promocion_porcentaje}% de descuento`
+              : undefined}
             detalles={`Vuelo ${TIPO_LABEL[vuelo.tipo] ?? vuelo.tipo}${
               clase === 'primera' ? ' · Tarifa primera' : ''
+            }${
+              Number(vuelo.promocion_porcentaje ?? 0) > 0
+                ? ` · antes ${formatPrice(clase === 'primera' ? (vuelo.costo_primera ?? vuelo.costo) : vuelo.costo)}`
+                : ''
             }`}
             disponibilidad={disponibilidadTexto(vuelo)}
             action={<Link className="btn btn-outline-primary" to={`/vuelos/${vuelo.id}`}>Ver detalle</Link>}

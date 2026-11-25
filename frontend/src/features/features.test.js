@@ -29,7 +29,7 @@ describe('registro de features', () => {
     expect(visitante).toContain('/login')
     expect(visitante).not.toContain('/root/administradores')
     expect(getNavItems(ROLES.ROOT).map((i) => i.to)).toContain('/root/administradores')
-    expect(getNavItems(ROLES.ADMIN, 'main').map((i) => i.to)).toEqual(['/admin/vuelos', '/noticias'])
+    expect(getNavItems(ROLES.ADMIN, 'main').map((i) => i.to)).toEqual(['/admin/vuelos', '/noticias', '/admin/mensajes'])
   })
 })
 

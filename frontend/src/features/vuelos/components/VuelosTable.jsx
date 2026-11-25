@@ -47,7 +47,21 @@ export default function VuelosTable({ vuelos = [] }) {
                   </span>
                 </td>
                 <td className="vu-table__val" data-label="Duración">{formatDuration(v.duracion_min)}</td>
-                <td className="text-end vu-table__val" data-label="Costo">{formatPrice(v.costo ?? 0)} / {formatPrice(v.costo_primera ?? v.costo ?? 0)}</td>
+                <td className="text-end vu-table__val" data-label="Costo">
+                  <span className="vu-table__cell">
+                    {Number(v.promocion_porcentaje ?? 0) > 0 && (
+                      <span className="vu-table__promo">{v.promocion_porcentaje}% dto.</span>
+                    )}
+                    <span>
+                      {formatPrice(v.precio_efectivo_economica ?? v.costo ?? 0)} / {formatPrice(v.precio_efectivo_primera ?? v.costo_primera ?? v.costo ?? 0)}
+                    </span>
+                    {Number(v.promocion_porcentaje ?? 0) > 0 && (
+                      <span className="vu-table__cities">
+                        antes {formatPrice(v.costo ?? 0)} / {formatPrice(v.costo_primera ?? v.costo ?? 0)}
+                      </span>
+                    )}
+                  </span>
+                </td>
                 <td className="vu-table__val" data-label="Cupos">{v.cupos_economica ?? 0} / {v.cupos_primera ?? 0}</td>
                 <td data-label="Estado"><EstadoBadge estado={v.estado} /></td>
                 <td className="text-end" data-label="">

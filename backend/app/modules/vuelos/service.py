@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, update as sa_update
+from sqlalchemy import BigInteger, cast, func, select, update as sa_update
 from sqlalchemy.orm import Session
 
 from app.modules.vuelos.models import (
@@ -226,8 +226,13 @@ def _rango_del_dia(dia: date) -> tuple[datetime, datetime]:
 
 
 def _columna_precio(clase: ClaseVuelo | None):
-    """Tarifa cobrada: `costo_primera` para primera, `costo` (económica) en los demás casos."""
-    return Vuelo.costo_primera if clase == ClaseVuelo.PRIMERA else Vuelo.costo
+    from app.modules.vuelos.models import Promocion
+    base = Vuelo.costo_primera if clase == ClaseVuelo.PRIMERA else Vuelo.costo
+    porcentaje = select(Promocion.porcentaje).where(
+        Promocion.id_vuelo == Vuelo.id, Promocion.activa.is_(True)
+    ).correlate(Vuelo).scalar_subquery()
+    # División entera explícita para PostgreSQL y SQLite; evita desbordamiento de int32.
+    return (cast(base, BigInteger) * (100 - func.coalesce(porcentaje, 0)) + 50) // 100
 
 
 def _orden_busqueda(orden: OrdenVuelos, clase: ClaseVuelo | None) -> tuple:

@@ -31,7 +31,8 @@ describe('DetalleVueloPage (HU5)', () => {
     expect(screen.getByText('Bogotá, Colombia')).toBeInTheDocument()
     expect(screen.getByText('Medellín, Colombia')).toBeInTheDocument()
     expect(screen.getByText('1 h 5 min')).toBeInTheDocument()
-    expect(screen.getByText(/300\.000/)).toBeInTheDocument()
+    // Dos tarifas (económica y primera) cuando el vuelo no trae `costo_primera`.
+    expect(screen.getAllByText(/300\.000/)).toHaveLength(2)
     expect(screen.getByText('Programado', { selector: '.at-badge' })).toBeInTheDocument()
   })
 

@@ -1,5 +1,5 @@
 import { http } from '@/services/http'
-import { crearVuelo, listarVuelos, obtenerVueloAdmin, actualizarVuelo, cancelarVuelo, listarVuelosRealizados } from './api'
+import { crearVuelo, listarVuelos, obtenerVueloAdmin, actualizarVuelo, cancelarVuelo, listarVuelosRealizados, aplicarPromocion, desactivarPromocion } from './api'
 
 let seen
 const reply = (data, status = 200) => {
@@ -51,6 +51,21 @@ describe('API de administración de vuelos (HU18, HU19)', () => {
     reply({ id: 9, estado: 'cancelado' }, 200)
     await cancelarVuelo(9, 'falla_tecnica')
     expect(JSON.parse(seen.data)).toEqual({ motivo: 'falla_tecnica' })
+  })
+
+  it('aplicarPromocion -> POST /admin/vuelos/{id}/promocion con el porcentaje', async () => {
+    reply({ id: 3, id_vuelo: 9, porcentaje: 25, activa: true }, 201)
+    await expect(aplicarPromocion(9, 25)).resolves.toMatchObject({ porcentaje: 25 })
+    expect(seen.method).toBe('post')
+    expect(seen.url).toBe('/admin/vuelos/9/promocion')
+    expect(JSON.parse(seen.data)).toEqual({ porcentaje: 25 })
+  })
+
+  it('desactivarPromocion -> DELETE /admin/vuelos/{id}/promocion', async () => {
+    reply(null, 204)
+    await desactivarPromocion(9)
+    expect(seen.method).toBe('delete')
+    expect(seen.url).toBe('/admin/vuelos/9/promocion')
   })
 
   it('listarVuelosRealizados -> GET /admin/vuelos/realizados', async () => {
