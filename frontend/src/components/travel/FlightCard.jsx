@@ -10,6 +10,7 @@ import { dayOffset, formatDay, formatDuration, formatPrice, formatTime, minutesB
  *  salidaZona / llegadaZona : zona IANA del aeropuerto ('America/Bogota'); las horas se muestran en ELLA,
  *                     así la llegada se ve en la hora local del destino (criterio de la HU5).
  *  duracionMin      : opcional; si falta se calcula con salida y llegada.
+ *  precioOriginal   : tarifa sin descuento; solo se dibuja (tachada) cuando hay una promoción real (HU25)
  *  etiqueta         : texto SOLO si hay un criterio real que lo respalde ("Más barato de esta búsqueda").
  *                     Sin etiqueta no se dibuja nada: nunca se inventan insignias.
  *  detalles         : condiciones y restricciones (equipaje, cambios, costos adicionales) visibles en la tarjeta.
@@ -17,7 +18,7 @@ import { dayOffset, formatDay, formatDuration, formatPrice, formatTime, minutesB
  */
 export default function FlightCard({
   codigo, aerolinea, origen, destino, salida, llegada, salidaZona, llegadaZona,
-  duracionMin, escalas = 0, precio, moneda = 'COP', etiqueta, disponibilidad, detalles, action,
+  duracionMin, escalas = 0, precio, precioOriginal, moneda = 'COP', etiqueta, disponibilidad, detalles, action,
 }) {
   const minutos = duracionMin ?? minutesBetween(salida, llegada)
   const dias = dayOffset(salida, salidaZona, llegada, llegadaZona)
@@ -65,6 +66,7 @@ export default function FlightCard({
       <aside className="at-flight__buy">
         <div className="at-flight__price">
           <span className="at-flight__from">Precio</span>
+          {precioOriginal != null && precioOriginal > precio && <s className="at-flight__old" aria-label={`Antes ${formatPrice(precioOriginal, moneda)}`}>{formatPrice(precioOriginal, moneda)}</s>}
           <strong className="at-flight__amount">{formatPrice(precio, moneda)}</strong>
           <span className="at-flight__note">por persona</span>
         </div>

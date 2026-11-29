@@ -17,16 +17,6 @@ export const PRECIO_MAX = 100_000_000
 export const PROMOCION_MIN = 1        // HU25: porcentaje entero de descuento
 export const PROMOCION_MAX = 100
 
-/** Causas prefijadas de cancelación (HU13). El valor enviado al backend es el código, no la etiqueta. */
-export const MOTIVOS_CANCELACION = [
-  { value: 'clima', label: 'Cierre del aeropuerto por condiciones climáticas' },
-  { value: 'emergencia_medica', label: 'Emergencia médica a bordo' },
-  { value: 'falla_tecnica', label: 'Falla técnica de la aeronave' },
-  { value: 'huelga', label: 'Huelga del personal aeroportuario' },
-  { value: 'restriccion', label: 'Restricción gubernamental o sanitaria' },
-  { value: 'sobreventa', label: 'Sobreventa o reasignación operacional' },
-]
-
 const REQUIRED = 'Este campo es obligatorio.'
 
 /** Zona en la que el administrador programa y edita (HU18): hora de Colombia, sea cual sea el aeropuerto de origen. */
@@ -142,52 +132,79 @@ export function evaluarEdicion(v, ahora = Date.now()) {
 }
 
 /**
- * ¿Se puede cancelar? (HU21/HU13) Un vuelo programado. Si ya tiene tiquetes vendidos, solo con una causa
- * prefijada elegida por el administrador (`requiereMotivo`). Un vuelo realizado o ya sucedido no se cancela.
- *  → { puede, requiereMotivo, motivo }
+ * ¿Se puede cancelar? (HU21) Un vuelo programado. Si ya tiene tiquetes vendidos, solo con una causa de fuerza mayor
+ * registrada por el administrador (`requiereCausa`). Un vuelo realizado o ya sucedido no se cancela.
+ *  → { puede, requiereCausa, motivo }
  */
 export function evaluarCancelacion(v, ahora = Date.now()) {
-  const salida = Date.parse(salidaDe(v))
-  if (v.estado === 'cancelado') return { puede: false, requiereMotivo: false, motivo: 'Este vuelo ya está cancelado.' }
-  if (v.estado === 'realizado') return { puede: false, requiereMotivo: false, motivo: 'Este vuelo ya fue realizado y no se puede cancelar.' }
-  if (v.estado === 'sucedido' || (Number.isFinite(salida) && salida <= ahora)) {
-    return { puede: false, requiereMotivo: false, motivo: 'Este vuelo ya sucedió y no se puede cancelar.' }
-  }
-  return { puede: true, requiereMotivo: Number(v.tiquetes_vendidos ?? 0) > 0, motivo: null }
+  if (v.estado === 'cancelado') return { puede: false, requiereCausa: false, motivo: 'Este vuelo ya está cancelado.' }
+  if (v.estado === 'realizado') return { puede: false, requiereCausa: false, motivo: 'Este vuelo ya fue realizado: no se puede cancelar.' }
+  if (v.estado === 'sucedido' || Date.parse(salidaDe(v)) <= ahora) return { puede: false, requiereCausa: false, motivo: 'Este vuelo ya sucedió: no se puede cancelar.' }
+  return { puede: true, requiereCausa: Number(v.tiquetes_vendidos ?? 0) > 0, motivo: null }
 }
 
 /**
- * Valida la causa prefijada: obligatoria solo cuando el vuelo tiene tiquetes vendidos, y siempre
- * debe ser uno de los códigos de `MOTIVOS_CANCELACION`. El backend aplica la misma regla.
+ * Causas de cancelación de un vuelo (HU26): la causa es OBLIGATORIA cuando hay tiquetes vendidos. El valor enviado al backend
+ * es el código (enum `CausaCancelacion` de B2); la etiqueta es solo para mostrar. Es el único lugar donde viven.
  */
-export const validarMotivo = (codigo, requerido) => {
-  const valor = String(codigo ?? '').trim()
-  if (!valor) return requerido ? 'Selecciona la causa de la cancelación.' : null
-  return MOTIVOS_CANCELACION.some((m) => m.value === valor) ? null : 'Selecciona una causa válida.'
+export const CAUSAS_CANCELACION = [
+  { value: 'clima', label: 'Cierre del aeropuerto por condiciones climáticas' },
+  { value: 'emergencia_medica', label: 'Emergencia médica a bordo' },
+  { value: 'falla_tecnica', label: 'Falla técnica de la aeronave' },
+  { value: 'huelga', label: 'Huelga del personal aeroportuario' },
+  { value: 'restriccion', label: 'Restricción gubernamental o sanitaria' },
+  { value: 'sobreventa', label: 'Sobreventa o reasignación operacional' },
+]
+/** Alias de Sprint 2 (HU13). */
+export const MOTIVOS_CANCELACION = CAUSAS_CANCELACION
+export const DETALLE_MAX = 300
+
+/** Alias de Sprint 2: valida solo la causa. */
+export const validarMotivo = (codigo, requerido) => validarCancelacion({ causa: codigo, detalle: '' }, requerido).causa ?? null
+
+/** Error de la causa (obligatoria con tiquetes vendidos) y del detalle opcional. → { causa?, detalle? } */
+export function validarCancelacion({ causa, detalle }, requiereCausa) {
+  const e = {}
+  if (!causa) { if (requiereCausa) e.causa = 'Selecciona la causa de fuerza mayor.' }
+  else if (!CAUSAS_CANCELACION.some((c) => c.value === causa)) e.causa = 'Selecciona una causa válida.'
+  if (String(detalle ?? '').trim().length > DETALLE_MAX) e.detalle = `Máximo ${DETALLE_MAX} caracteres.`
+  return e
 }
 
-/** HU25 — El descuento es un entero de 1 a 100; el backend valida lo mismo. */
-export const validarPromocion = (valor) => {
-  const texto = String(valor ?? '').trim()
-  if (!texto) return REQUIRED
-  if (!/^\d+$/.test(texto)) return 'Escribe un porcentaje entero.'
-  const numero = Number(texto)
-  if (numero < PROMOCION_MIN || numero > PROMOCION_MAX) {
-    return `El porcentaje debe estar entre ${PROMOCION_MIN} y ${PROMOCION_MAX}.`
-  }
+// ── Promociones (HU25, D6): contrato canónico B1/F1 ──
+/** Descuento entero entre 1 y 100. → mensaje o null */
+export function validarPorcentaje(valor) {
+  const t = String(valor ?? '').trim()
+  if (!t) return 'Este campo es obligatorio.'
+  if (!/^\d+$/.test(t)) return 'Escribe un número entero, sin decimales.'
+  const n = Number(t)
+  if (n < PROMOCION_MIN || n > PROMOCION_MAX) return `El descuento debe estar entre ${PROMOCION_MIN} y ${PROMOCION_MAX}.`
   return null
 }
 
-/** Precio en COP con el descuento aplicado; el backend redondea al peso más cercano. */
-export const precioConDescuento = (base, porcentaje) =>
-  Math.round((Number(base) || 0) * (1 - (Number(porcentaje) || 0) / 100))
+/** Alias usado por el panel B2 (HU25): mismo contrato que `validarPorcentaje`. */
+export const validarPromocion = validarPorcentaje
 
-/** HU25 — Solo se promocionan vuelos programados con salida futura. */
-export function evaluarPromocion(vuelo, ahora = Date.now()) {
-  const salida = Date.parse(salidaDe(vuelo))
-  if (vuelo?.estado === 'cancelado') return { puede: false, motivo: 'Este vuelo está cancelado y no admite promociones.' }
-  if (vuelo?.estado === 'realizado' || vuelo?.estado === 'sucedido' || (Number.isFinite(salida) && salida <= ahora)) {
-    return { puede: false, motivo: 'Las promociones solo aplican a vuelos programados con salida futura.' }
+/** Vista previa del precio con descuento (solo informativa: el backend calcula y redondea). */
+export const precioConDescuento = (precio, porcentaje) => Math.round(Number(precio) * (100 - Number(porcentaje)) / 100)
+
+/** ¿Se puede aplicar promoción? Solo a un vuelo programado que no ha salido (D6: vigente hasta la salida). */
+export function evaluarPromocion(v, ahora = Date.now()) {
+  if (v.estado !== 'programado' || Date.parse(salidaDe(v)) <= ahora) {
+    return { puede: false, motivo: 'Solo se aplica promoción a vuelos programados que aún no han salido.' }
   }
   return { puede: true, motivo: null }
 }
+
+// ── Decisión por pasajero afectado (HU26–HU28, D7) ──
+export const DECISIONES = {
+  pendiente: { label: 'Pendiente', tone: 'warning' },
+  reubicado: { label: 'Reubicado', tone: 'success' },
+  reintegrado: { label: 'Reintegrado', tone: 'success' },
+}
+export const decisionDe = (a) => DECISIONES[a.decision_cancelacion ?? 'pendiente'] ?? { label: a.decision_cancelacion, tone: 'neutral' }
+export const estaPendiente = (a) => (a.decision_cancelacion ?? 'pendiente') === 'pendiente'
+/** El reintegro aplica solo a tiquetes comprados, no a reservas (HU28). */
+export const puedeReintegrar = (a) => estaPendiente(a) && (a.estado == null || a.estado === 'comprado')
+/** Persona del afectado: `viajero` (como en el tiquete) o `pasajero`. */
+export const personaDe = (a) => a.viajero ?? a.pasajero ?? {}

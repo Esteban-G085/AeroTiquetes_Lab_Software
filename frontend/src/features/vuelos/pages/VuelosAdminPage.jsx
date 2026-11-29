@@ -7,20 +7,23 @@ import { ESTADO_OPCIONES } from '@/domain/estados'
 import { ciudadesDeColombia, ciudadesDelExterior } from '@/utils/ciudadesOpciones'
 import { useCiudades } from '@/utils/useCiudades'
 import VuelosTable from '../components/VuelosTable'
+import PromocionDialog from '../components/PromocionDialog'
 import VuelosTableSkeleton from '../components/VuelosTableSkeleton'
 import { listarVuelos } from '../api'
+import { adaptarVueloAdmin } from '../adaptadores'
 import '../vuelos.css'
 
 const FILTROS_VACIOS = { estado: '', origen: '', destino: '' }
 
 const opcionesDe = (ciudades) => ciudades.map((c) => ({ value: c.codigo, label: `${c.nombre} (${c.codigo})` }))
 
-/** HU19 — Panel de vuelos programados (solo administrador). */
+/** HU19 — Panel de vuelos (solo administrador). Sprint 3: promoción (HU25) y pasajeros afectados (HU26–HU28). */
 export default function VuelosAdminPage() {
   const { ciudades, status: ciudadesStatus } = useCiudades()
   const [filtros, setFiltros] = useState(FILTROS_VACIOS)
   const [resultado, setResultado] = useState({ status: 'loading', vuelos: [], error: null })
   const [intento, setIntento] = useState(0)
+  const [promo, setPromo] = useState(null)
 
   const clave = JSON.stringify(filtros)
 
@@ -76,7 +79,7 @@ export default function VuelosAdminPage() {
 
         {resultado.status === 'ready' && (
           resultado.vuelos.length > 0
-            ? <VuelosTable vuelos={resultado.vuelos} />
+            ? <VuelosTable vuelos={resultado.vuelos} onPromocion={(v) => setPromo(adaptarVueloAdmin(v))} />
             : (
               <EmptyState
                 title="No hay vuelos con esos filtros"
@@ -85,6 +88,8 @@ export default function VuelosAdminPage() {
             )
         )}
       </div>
+
+      <PromocionDialog vuelo={promo} onClose={() => setPromo(null)} onDone={() => { setPromo(null); setIntento((n) => n + 1) }} />
     </div>
   )
 }

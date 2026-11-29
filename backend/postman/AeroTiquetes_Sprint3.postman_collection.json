@@ -1,0 +1,635 @@
+{
+  "info": {
+    "name": "AeroTiquetes - Sprint 3",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "token_cliente",
+      "value": ""
+    },
+    {
+      "key": "token_admin",
+      "value": ""
+    },
+    {
+      "key": "id_tiquete",
+      "value": "1"
+    },
+    {
+      "key": "id_vuelo",
+      "value": "1"
+    },
+    {
+      "key": "id_mensaje",
+      "value": "1"
+    },
+    {
+      "key": "codigo_reserva",
+      "value": ""
+    },
+    {
+      "key": "documento",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Tiquetes y check-in (cliente)",
+      "item": [
+        {
+          "name": "HU36 Consultar tiquete",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cliente}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/tiquetes/{{id_tiquete}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "tiquetes",
+                "{{id_tiquete}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "HU36 Mapa de sillas",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cliente}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/tiquetes/{{id_tiquete}}/asientos",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "tiquetes",
+                "{{id_tiquete}}",
+                "asientos"
+              ]
+            }
+          }
+        },
+        {
+          "name": "HU37 Cambiar silla (una sola vez)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cliente}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/tiquetes/{{id_tiquete}}/silla",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "tiquetes",
+                "{{id_tiquete}}",
+                "silla"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"asiento_id\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "HU34 Check-in",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cliente}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/tiquetes/{{id_tiquete}}/check-in",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "tiquetes",
+                "{{id_tiquete}}",
+                "check-in"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          }
+        },
+        {
+          "name": "HU38 Check-in eligiendo silla",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cliente}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/tiquetes/{{id_tiquete}}/check-in",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "tiquetes",
+                "{{id_tiquete}}",
+                "check-in"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"asiento_id\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "HU34 Pasabordo PDF",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cliente}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/tiquetes/{{id_tiquete}}/pasabordo",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "tiquetes",
+                "{{id_tiquete}}",
+                "pasabordo"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Check-in rápido (sin sesión)",
+      "item": [
+        {
+          "name": "HU35 Validar",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/check-in/rapido/validar",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "check-in",
+                "rapido",
+                "validar"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"codigo_reserva\": \"{{codigo_reserva}}\",\n  \"documento\": \"{{documento}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "HU35 Sillas",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/check-in/rapido/asientos?codigo_reserva={{codigo_reserva}}&documento={{documento}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "check-in",
+                "rapido",
+                "asientos"
+              ],
+              "query": [
+                {
+                  "key": "codigo_reserva",
+                  "value": "{{codigo_reserva}}"
+                },
+                {
+                  "key": "documento",
+                  "value": "{{documento}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "HU35 Confirmar",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/check-in/rapido/confirmar",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "check-in",
+                "rapido",
+                "confirmar"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"codigo_reserva\": \"{{codigo_reserva}}\",\n  \"documento\": \"{{documento}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Pasabordo PDF (rápido)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/check-in/rapido/pasabordo",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "check-in",
+                "rapido",
+                "pasabordo"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"codigo_reserva\": \"{{codigo_reserva}}\",\n  \"documento\": \"{{documento}}\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Promociones y cancelación (administrador)",
+      "item": [
+        {
+          "name": "HU25 Aplicar promoción",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/admin/vuelos/{{id_vuelo}}/promocion",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "vuelos",
+                "{{id_vuelo}}",
+                "promocion"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"porcentaje\": 20\n}"
+            }
+          }
+        },
+        {
+          "name": "HU25 Quitar promoción",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_admin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/admin/vuelos/{{id_vuelo}}/promocion",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "vuelos",
+                "{{id_vuelo}}",
+                "promocion"
+              ]
+            }
+          }
+        },
+        {
+          "name": "HU26 Cancelar vuelo",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/admin/vuelos/{{id_vuelo}}/cancelar",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "vuelos",
+                "{{id_vuelo}}",
+                "cancelar"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"causa\": \"clima\",\n  \"motivo\": \"Detalle opcional\"\n}"
+            }
+          }
+        },
+        {
+          "name": "HU26 Afectados",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_admin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/admin/vuelos/{{id_vuelo}}/afectados",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "vuelos",
+                "{{id_vuelo}}",
+                "afectados"
+              ]
+            }
+          }
+        },
+        {
+          "name": "HU27 Alternativas",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_admin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/admin/vuelos/{{id_vuelo}}/alternativas?tiquete_id={{id_tiquete}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "vuelos",
+                "{{id_vuelo}}",
+                "alternativas"
+              ],
+              "query": [
+                {
+                  "key": "tiquete_id",
+                  "value": "{{id_tiquete}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "HU27 Reubicar",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/admin/tiquetes/{{id_tiquete}}/reubicar",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "tiquetes",
+                "{{id_tiquete}}",
+                "reubicar"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_vuelo\": 2\n}"
+            }
+          }
+        },
+        {
+          "name": "HU28 Reintegrar",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_admin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/admin/tiquetes/{{id_tiquete}}/reintegrar",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "tiquetes",
+                "{{id_tiquete}}",
+                "reintegrar"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mensajería",
+      "item": [
+        {
+          "name": "HU32 Publicar mensaje",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cliente}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/mensajes",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mensajes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"asunto\": \"Consulta de equipaje\",\n  \"contenido\": \"¿Puedo llevar una maleta adicional?\"\n}"
+            }
+          }
+        },
+        {
+          "name": "HU32 Mis mensajes",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cliente}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/mensajes/mios",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mensajes",
+                "mios"
+              ]
+            }
+          }
+        },
+        {
+          "name": "HU33 Mensajes (admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_admin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/admin/mensajes",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "mensajes"
+              ]
+            }
+          }
+        },
+        {
+          "name": "HU33 Responder",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/admin/mensajes/{{id_mensaje}}/respuesta",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "mensajes",
+                "{{id_mensaje}}",
+                "respuesta"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"contenido\": \"Sí, pagando en el aeropuerto.\"\n}"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

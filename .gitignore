@@ -13,3 +13,5 @@ contexto.info/Tecnologias_AeroTiquetes.md
 contexto.info/Requerimientos Lab Soft.md
 contexto.info/SRS_IEEE830_Sistema_Tiquetes_Aereos_nuevo (1).md
 contexto.info/Historias de Usuario_1.docx
+backend/storage/pasabordos/*
+!backend/storage/pasabordos/.gitkeep

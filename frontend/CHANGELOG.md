@@ -1,5 +1,19 @@
 # Cambios en componentes compartidos
 
+## Sprint 3 — Tiquete, sillas, check-in, promoción, cancelación y mensajería
+**Módulos nuevos (copiar completos):** `features/tiquetes` (F1) y `features/mensajeria` (F1 cliente + F2 administrador). Registrados en `features/index.js`.
+**Archivos nuevos en módulos existentes:** `features/vuelos/{components/PromocionDialog,components/ReubicarDialog,pages/AfectadosPage}` y `utils/precio.js`.
+**Cambios en archivos existentes (revisar al integrar):**
+* **Precio efectivo:** `utils/precio.js` (`precioEfectivo`, `tienePromocion`, `porcentajeDescuento`). Lo usan `components/travel/flightProps.js` (nuevo `precioOriginal` → `FlightCard` dibuja el precio anterior tachado),
+  `context/CartContext` (el total usa `precio_efectivo`), `compra/ResumenViaje`, `compra/RegresoSelector`, `vuelos/VuelosTable`.
+* **Historial (`features/compra`):** muestra silla, check-in hecho, «Check-in» (→ `/tiquetes/:id/check-in`), vuelo cancelado con decisión pendiente; oculta «Cancelar compra» tras el check-in (D12);
+  el modal de detalle suma silla, check-in y pasabordo y enlaza a `/tiquetes/:id`. Confirmaciones: enlace «Ir al check-in».
+* **`features/vuelos`:** `CancelarVueloPage` ahora pide `causa` (lista prefijada) y navega a la pantalla de afectados; `VuelosAdminPage` suma «Promoción» y «Ver afectados»;
+  `api.js` suma promoción, afectados, alternativas, reubicar y reintegrar; `rules.js` suma `CAUSAS_CANCELACION` (códigos reales del backend, ver `CAMBIOS_INTEGRACION_SPRINT3.md`), promoción y decisiones. Se quitó `validarMotivo` (reemplazado por `validarCancelacion`).
+* **Menú:** cliente → `Mensajes`; administrador → `Mensajes`; `Check-in` pasa a ser la página de check-in rápido (pública).
+* `styles/components.css`: `.at-flight__old`.
+* **No se tocó** `features/busqueda`, el inicio de cada rol ni las pruebas de Sprint 1. Sin mocks.
+
 ## Sprint 2 — Compra, reserva, billetera (F1) integrados con el backend de B1
 **Lo que otro módulo debe saber al integrar:**
 * **Carrito:** nuevo `context/CartContext` (`useCart()` → `items, count, total, upsertItems, removeItem, clear, getItem`). `App.jsx` monta `<CartProvider>`

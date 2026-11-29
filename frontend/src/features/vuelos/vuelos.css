@@ -73,6 +73,13 @@
 
 /* Acciones de la tabla viva (VuelosTable): se envuelven para no estirar la fila en móvil. */
 .vu-table__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; min-width: 0; }
+@media (min-width: 992px) {
+  /* En escritorio las acciones van en dos columnas para que la tabla no se desborde (Consultar/Editar, Promoción/Cancelar). */
+  .at-table--cards .vu-table__actions { display: grid; grid-template-columns: repeat(2, max-content); justify-content: end; }
+  .at-table--cards tbody td { padding-inline: .6rem; }
+  .at-table--cards tbody td.vu-table__val[data-label="Costo"] { white-space: normal; min-width: 7rem; }
+  .at-table--cards .vu-price { white-space: normal; }
+}
 @media (max-width: 991.98px) {
   .at-table--cards tbody td { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
   .at-table--cards tbody td .vu-table__val { white-space: normal; }
@@ -93,3 +100,23 @@
 .vu-stats dd { margin: 0; font-family: var(--at-font-display); font-size: 1.6rem; color: var(--at-blue-800); font-variant-numeric: lining-nums tabular-nums; }
 .vu-toolbar { display: grid; grid-template-columns: minmax(0, 16rem) minmax(0, 1fr); gap: 1rem 1.5rem; align-items: end; margin-bottom: .5rem; }
 @media (max-width: 767.98px) { .vu-toolbar { grid-template-columns: 1fr; } }
+
+.vu-preview { margin: .25rem 0 0; color: var(--at-muted); }
+.vu-notes { margin: 1rem 0 0; padding-left: 1.1rem; color: var(--at-muted); font-size: var(--at-text-sm); }
+.vu-price { white-space: nowrap; }
+.vu-price s { display: block; color: var(--at-muted); font-size: var(--at-text-xs); }
+.vu-price__off { display: block; color: var(--at-success-ink); font-size: var(--at-text-xs); font-weight: 700; }
+
+.vu-people { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.vu-people__item { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1rem; }
+.vu-people__main { flex: 1 1 15rem; display: grid; gap: .15rem; min-width: 0; }
+.vu-people__sub { color: var(--at-muted); font-size: var(--at-text-sm); }
+.vu-people__actions { display: inline-flex; gap: .4rem; }
+
+.vu-alts { border: 0; padding: 0; margin: 0; display: grid; gap: .5rem; }
+.vu-alts__item { display: flex; align-items: center; gap: .85rem; padding: .8rem 1rem; border: 1px solid var(--at-line-strong); border-radius: var(--at-radius); background: #fff; cursor: pointer; }
+.vu-alts__item input { accent-color: var(--at-blue-600); width: 1.1rem; height: 1.1rem; flex: none; }
+.vu-alts__item.is-checked { border-color: var(--at-blue-600); background: var(--at-blue-50); box-shadow: 0 0 0 1px var(--at-blue-600); }
+.vu-alts__item:focus-within { box-shadow: var(--at-focus); }
+.vu-alts__body { flex: 1; display: grid; gap: .1rem; min-width: 0; font-size: var(--at-text-sm); }
+.vu-alts__price { font-weight: 700; color: var(--at-blue-800); white-space: nowrap; }

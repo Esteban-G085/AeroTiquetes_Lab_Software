@@ -23,9 +23,9 @@ LIMITE_POR_CICLO = 50
 
 
 def encolar(
-    db: Session, *, tipo: str, destinatario: str, asunto: str, cuerpo_html: str
+    db: Session, *, tipo: str, destinatario: str, asunto: str, cuerpo_html: str, id_pasabordo: int | None = None
 ) -> int:
-    """Guarda un correo y devuelve su id. No envia nada."""
+    """Guarda un correo y devuelve su id. No envia nada. `id_pasabordo`: adjunta el PDF de ese pasabordo."""
     fila = NotificacionPendiente(
         tipo=tipo,
         destinatario=destinatario,
@@ -34,6 +34,7 @@ def encolar(
         estado="pendiente",
         intentos=0,
         proximo_intento_en=datetime.now(timezone.utc),
+        id_pasabordo=id_pasabordo,
     )
     db.add(fila)
     db.flush()
@@ -72,13 +73,27 @@ def encolar_cancelacion(db: Session, datos: dict) -> int:
     return id_fila
 
 
+def _adjuntos_de(db: Session, fila: NotificacionPendiente) -> list[tuple[str, bytes, str]] | None:
+    """El PDF del pasabordo se genera al enviar: un reintento siempre manda el pasabordo vigente."""
+    if fila.id_pasabordo is None:
+        return None
+    from app.modules.compras.models import Pasabordo  # diferido: evita ciclos de importacion
+    from app.modules.tiquetes import pdf
+
+    pasabordo = db.get(Pasabordo, fila.id_pasabordo)
+    if pasabordo is None:
+        return None
+    return [(f"pasabordo-{pasabordo.codigo}.pdf", pdf.generar_pasabordo(pasabordo), "application/pdf")]
+
+
 def enviar_fila(db: Session, id_notificacion: int) -> bool:
     """Intenta entregar una fila. Devuelve True si se envio; nunca propaga el error SMTP."""
     fila = db.get(NotificacionPendiente, id_notificacion)
     if fila is None or fila.estado != "pendiente":
         return False
     try:
-        email.enviar_crudo(fila.destinatario, fila.asunto, fila.cuerpo_html)
+        adjuntos = _adjuntos_de(db, fila)
+        email.enviar_crudo(fila.destinatario, fila.asunto, fila.cuerpo_html, adjuntos)
     except email.CorreoError as exc:
         fila.intentos += 1
         fila.ultimo_error = str(exc)[:2000]

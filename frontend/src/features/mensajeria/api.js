@@ -1,32 +1,30 @@
 import { http } from '@/services/http'
 
-// Cliente de API de mensajería (HU32/HU33, B2-20). Contrato con B2:
-//   POST /mensajes                    { asunto, contenido }       → mensaje creado (cliente)
-//   GET  /mensajes/mios                                          → mensajes del cliente
-//   GET  /admin/mensajes                                         → bandeja mínima (admin)
-//   POST /admin/mensajes/{id}/respuesta  { contenido }            → respuesta creada (admin)
-// La bandeja completa (HU41) y la respuesta avanzada quedan para la Iteración 4.
+// Cliente de API de Mensajería (B2-20; HU32, HU33). Contrato: docs/CONTRATO_SPRINT3.md §6
+// MensajeOut: { id, asunto, contenido, creado_en, autor?: { nombre }, respuesta: { contenido, creada_en, administrador } | null }
 
-/** HU32 — Publicar un mensaje del cliente autenticado. */
-export async function publicarMensaje(payload) {
-  const { data } = await http.post('/mensajes', payload)
+const asList = (data) => (Array.isArray(data) ? data : data?.items ?? [])
+
+/** POST /mensajes { asunto, contenido } (cliente) → MensajeOut. Queda visible para todos los administradores. */
+export async function publicarMensaje({ asunto, contenido }) {
+  const { data } = await http.post('/mensajes', { asunto: asunto.trim(), contenido: contenido.trim() })
   return data
 }
 
-/** HU32 — Mensajes propios del cliente, con sus respuestas. */
-export async function misMensajes() {
+/** GET /mensajes/mios (cliente) → MensajeOut[]: solo los propios, con su respuesta si la hay. */
+export async function listarMisMensajes() {
   const { data } = await http.get('/mensajes/mios')
-  return Array.isArray(data) ? data : []
+  return asList(data)
 }
 
-/** Bandeja mínima del administrador: todos los mensajes, los más recientes primero. */
-export async function listarMensajes() {
+/** GET /admin/mensajes (administrador) → MensajeOut[]. 🔜 NO está en el plan: hace falta para elegir a qué mensaje responder (pregunta 8). */
+export async function listarMensajesAdmin() {
   const { data } = await http.get('/admin/mensajes')
-  return Array.isArray(data) ? data : []
+  return asList(data)
 }
 
-/** HU33 — Responder un mensaje como administrador. */
+/** POST /admin/mensajes/{id}/respuesta { contenido } (administrador) → MensajeOut. Registra `id_administrador` (trazabilidad). */
 export async function responderMensaje(id, contenido) {
-  const { data } = await http.post(`/admin/mensajes/${encodeURIComponent(id)}/respuesta`, { contenido })
+  const { data } = await http.post(`/admin/mensajes/${encodeURIComponent(id)}/respuesta`, { contenido: contenido.trim() })
   return data
 }

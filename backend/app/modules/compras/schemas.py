@@ -9,7 +9,7 @@ from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
-from app.modules.compras.models import ClaseTiquete, EstadoTiquete, TrayectoTiquete
+from app.modules.compras.models import ClaseTiquete, DecisionCancelacion, EstadoTiquete, TrayectoTiquete
 from app.modules.vuelos.models import EstadoVuelo, TipoVuelo
 from app.modules.vuelos.schemas import CiudadVuelo, VueloOut
 
@@ -77,21 +77,16 @@ class TrayectoSolicitado(str, Enum):
 class ItemSolicitud(BaseModel):
     """Un viaje: uno o varios viajeros en la misma clase, en un trayecto unico o completo.
 
-    El carrito de la compra es una lista de estos items (pueden ser de vuelos distintos)."""
+    El carrito de la compra es una lista de estos items (pueden ser de vuelos distintos).
+
+    La silla NO se elige al reservar ni al comprar (D1, Sprint 3): el sistema asigna una libre al azar y el
+    cliente puede cambiarla una vez antes del check-in (`PATCH /tiquetes/{id}/silla`)."""
 
     trayecto: TrayectoSolicitado = TrayectoSolicitado.UNICO
     vuelo_id: int = Field(description="Vuelo de ida (o el unico vuelo si el trayecto es unico).")
     vuelo_regreso_id: int | None = Field(default=None, description="Obligatorio si el trayecto es completo.")
     clase: ClaseTiquete
     viajeros: list[ViajeroIn] = Field(min_length=1, max_length=MAX_VIAJEROS_POR_ITEM)
-    asientos: list[int] | None = Field(
-        None,
-        description="IDs de asiento para la ida (o el vuelo unico), uno por viajero. Si se omite, se asignan automaticamente.",
-    )
-    asientos_regreso: list[int] | None = Field(
-        None,
-        description="IDs de asiento para el regreso en un trayecto completo, uno por viajero.",
-    )
 
     @model_validator(mode="after")
     def _coherencia(self) -> "ItemSolicitud":
@@ -100,15 +95,8 @@ class ItemSolicitud(BaseModel):
                 raise ValueError("vuelo_regreso_id es obligatorio en un trayecto completo.")
             if self.vuelo_regreso_id == self.vuelo_id:
                 raise ValueError("El vuelo de regreso debe ser distinto al de ida.")
-            if self.asientos_regreso is not None and len(self.asientos_regreso) != len(self.viajeros):
-                raise ValueError("La cantidad de asientos de regreso debe coincidir con la cantidad de viajeros.")
         elif self.vuelo_regreso_id is not None:
             raise ValueError("vuelo_regreso_id solo se envia en un trayecto completo.")
-        elif self.asientos_regreso is not None:
-            raise ValueError("asientos_regreso solo se envia en un trayecto completo.")
-
-        if self.asientos is not None and len(self.asientos) != len(self.viajeros):
-            raise ValueError("La cantidad de asientos debe coincidir con la cantidad de viajeros.")
 
         return self
 
@@ -148,6 +136,25 @@ class ViajeroOut(BaseModel):
     nombres: str
     apellidos: str
     correo: str
+    fecha_nacimiento: date
+    genero: str
+    telefono: str
+    nombre_contacto: str
+    telefono_contacto: str
+
+
+class PasabordoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    codigo: str
+    generado_en: datetime
+    anulado_en: datetime | None = Field(None, description="No nulo = anulado (reubicacion o cancelacion del vuelo, D10).")
+    vigente: bool = True
+
+    @model_validator(mode="after")
+    def _vigente(self) -> "PasabordoOut":
+        self.vigente = self.anulado_en is None
+        return self
 
 
 class TiqueteOut(BaseModel):
@@ -159,9 +166,16 @@ class TiqueteOut(BaseModel):
     clase: ClaseTiquete
     trayecto: TrayectoTiquete
     numero_silla: str | None = Field(description="Silla asignada (ej. '12A'); null si el tiquete ya no esta activo.")
-    precio: int
+    precio: int = Field(description="Lo pagado (o reservado) por este tiquete, ya con la promocion si la habia.")
     vuelo: VueloResumen
     viajero: ViajeroOut
+    # Sprint 3
+    checkin_en: datetime | None = Field(None, description="Instante del check-in; null = sin check-in. El estado no cambia (D2).")
+    cambios_silla: int = Field(0, description="0 o 1: la silla se puede cambiar una sola vez antes del check-in (D4).")
+    decision_cancelacion: DecisionCancelacion | None = Field(
+        None, description="Solo si el vuelo se cancelo: pendiente, reubicado o reintegrado (D7)."
+    )
+    pasabordo: PasabordoOut | None = None
 
 
 class OperacionOut(BaseModel):

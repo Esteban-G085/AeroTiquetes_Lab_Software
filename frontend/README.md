@@ -48,7 +48,7 @@ src/
 ├── docs/          DISENO.md (sistema de diseño) · ESTADO_SPRINT1.md (checklist) · MOCKUPS.md ·
 │                  CONTRATO_USUARIOS.md · CONTRATO_COMPRAS.md (API de B1) · CONTRATO_VUELOS.md (API de B2) · CONTRATO_SPRINT2.md (lo que F1 esperaba) · mockups/
 ├── components/    UI compartida: ui/ · feedback/ · layout/ · brand/ · travel/
-├── features/      UN MÓDULO POR CARPETA: usuarios/ · busqueda/ · vuelos/ · compra/ · financiero/   (ver features/README.md)
+├── features/      UN MÓDULO POR CARPETA: usuarios/ · busqueda/ · vuelos/ · compra/ · financiero/ · tiquetes/ · mensajeria/   (ver features/README.md)
 ├── routes/        AppRouter (construido desde los features) · RouteGuard
 ├── pages/         Páginas transversales (404, /dev/ui)
 ├── services/      http.js (Axios) · apiError · tokenStorage · authApi

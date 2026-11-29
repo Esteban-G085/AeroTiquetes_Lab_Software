@@ -140,4 +140,12 @@ Las pantallas de búsqueda y de vuelos se alinearon con el lenguaje del rediseñ
 * **Acciones irreversibles** (pagar, cancelar compra, eliminar tarjeta): siempre con `ConfirmDialog` que dice **qué pasará y cuánto**.
 * **Estados**: cada pantalla con datos usa esqueleto (`Skeleton`) → `ErrorState` con «Reintentar» → `EmptyState` con una acción.
 * **Datos sensibles**: tarjetas enmascaradas; saldo con botón de ocultar.
-* **Reglas que bloquean**: si una acción no se puede (compra a menos de 1 h del vuelo), la pantalla **dice por qué** en vez de ocultar el botón sin explicación.
+* **Reglas que bloquean**: si una acción no se puede (vuelo con tiquetes vendidos, compra a menos de 1 h del vuelo), la pantalla **dice por qué** en vez de ocultar el botón sin explicación.
+* **Tablas de administración** (`VuelosTable`): se desplazan dentro de su propio contenedor; nunca desbordan la página.
+
+## Sprint 3 — patrones nuevos
+* **Mapa de asientos (`tiquetes/components/MapaAsientos`)**: SVG, cada silla es un botón con nombre completo («Silla 12, económica, disponible»). El estado se distingue por forma y no solo por color:
+  no disponible = ✕, reservada = rayas, espacio extra = contorno punteado, la mía = relleno oscuro, elegida = azul. Se maneja con teclado.
+* **Precio con promoción**: precio anterior tachado + precio efectivo + «X% de descuento», solo cuando el backend lo envía. El front nunca calcula lo que se cobra.
+* **Decisiones por pasajero** (afectados): estado visible por fila, botones bloqueados cuando ya está resuelto, confirmación que dice el monto y que se hace una sola vez.
+* **Flujo en pasos** (`Stepper`) reutilizado: Tu tiquete → Silla → Pasabordo, igual para check-in con sesión y rápido.

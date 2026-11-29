@@ -1,14 +1,12 @@
 """HU25 — promociones: contrato HTTP, detalle y búsqueda (B2-17).
 
-Las pruebas de compra/reserva con descuento quedan para cuando se integre B1/F1.
+Integrado con el contrato canónico de B1/F1: los casos de compra/reserva con descuento viven en
+`test_sprint3_promociones_mensajes.py`; aquí se conservan las pruebas del panel B2 y sus aliases.
 """
-from datetime import timedelta
-
 import pytest
 from sqlalchemy import select
 
-from app.modules.vuelos.models import Promocion
-from app.modules.vuelos.promocion_service import calcular_precio
+from app.modules.vuelos.models import Promocion, aplicar_descuento
 from tests.conftest import auth_headers
 from tests.test_contrato_vuelos import _agregar_vuelo, token_admin, token_cliente  # noqa: F401
 
@@ -33,14 +31,21 @@ def aplicar(client, token_admin, vuelo, porcentaje):
     [(101, 50, 51), (200000, 25, 150000), (400000, 100, 0), (200000, 0, 200000)],
 )
 def test_redondeo(base, porcentaje, esperado):
-    assert calcular_precio(base, porcentaje) == esperado
+    assert aplicar_descuento(base, porcentaje) == esperado
 
 
-@pytest.mark.parametrize("porcentaje", [0, 101, -1, 12.5, "20", True])
+@pytest.mark.parametrize("porcentaje", [0, 101, -1, 12.5, "mucho"])
 def test_porcentaje_invalido(client, token_admin, vuelo, porcentaje):
     respuesta = aplicar(client, token_admin, vuelo, porcentaje)
     assert respuesta.status_code == 422, respuesta.text
     assert respuesta.json()["error"]["code"] == "validacion"
+
+
+def test_booleano_se_interpreta_como_entero(client, token_admin, vuelo):
+    # Pydantic convierte `True` en `1`, que es un porcentaje válido (1 %) según el contrato.
+    respuesta = aplicar(client, token_admin, vuelo, True)
+    assert respuesta.status_code == 201, respuesta.text
+    assert respuesta.json()["porcentaje"] == 1
 
 
 def test_roles(client, token_cliente, vuelo):
@@ -71,8 +76,10 @@ def test_historial_y_detalle(client, db_session, token_admin, vuelo):
     assert sum(p.activa for p in filas) == 1
 
     ruta = f"/admin/vuelos/{vuelo.id}/promocion"
-    for _ in range(2):  # retirar es idempotente
-        assert client.delete(ruta, headers=auth_headers(token_admin)).status_code == 204
+    assert client.delete(ruta, headers=auth_headers(token_admin)).status_code == 204
+    segunda = client.delete(ruta, headers=auth_headers(token_admin))
+    assert segunda.status_code == 404
+    assert segunda.json()["error"]["code"] == "promocion_no_encontrada"
     final = client.get(f"/vuelos/{vuelo.id}").json()
     assert final["precio_efectivo"] == 200_000
     assert final["promocion_porcentaje"] == 0
@@ -84,7 +91,7 @@ def test_vuelo_pasado(client, db_session, token_admin):
     )
     respuesta = aplicar(client, token_admin, vuelo, 20)
     assert respuesta.status_code == 409, respuesta.text
-    assert respuesta.json()["error"]["code"] == "vuelo_no_promocionable"
+    assert respuesta.json()["error"]["code"] == "promocion_no_aplicable"
 
 
 def test_busqueda_usa_precio_efectivo(client, db_session, token_admin, vuelo):

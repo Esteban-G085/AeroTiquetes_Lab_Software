@@ -20,7 +20,7 @@ Decisiones a tener en cuenta:
   en la Iteracion 2; `cupos_*` guardan la disponibilidad actual por clase (D4).
 """
 import enum
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     Boolean,
@@ -28,11 +28,14 @@ from sqlalchemy import (
     Date,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
     false,
     func,
+    text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -70,6 +73,11 @@ CUPOS_POR_TIPO: dict[TipoVuelo, tuple[int, int]] = {
     TipoVuelo.NACIONAL: (125, 25),
     TipoVuelo.INTERNACIONAL: (200, 50),
 }
+
+
+def aplicar_descuento(precio: int, porcentaje: int) -> int:
+    """Precio con descuento, en pesos enteros (redondea medio hacia arriba). 100 % -> 0."""
+    return (precio * (100 - porcentaje) + 50) // 100
 
 
 def codigo_para(id_vuelo: int) -> str:
@@ -149,8 +157,65 @@ class Vuelo(Base):
     origen: Mapped[Ciudad] = relationship(foreign_keys=[id_origen], lazy="joined")
     destino: Mapped[Ciudad] = relationship(foreign_keys=[id_destino], lazy="joined")
 
+    # ---- Promocion (Sprint 3, HU25 / D6): no modifica `costo`, solo el precio que se cobra ----
+    def porcentaje_promocion(self, ahora: datetime | None = None) -> int:
+        """Descuento vigente (0 si no hay): una promocion activa vale hasta la salida del vuelo."""
+        ahora = ahora or datetime.now(timezone.utc)
+        if self.salida_utc is None or self.salida_utc <= ahora:
+            return 0
+        return next((p.porcentaje for p in self.promociones if p.activa), 0)
+
+    def tarifa_efectiva(self, primera: bool, ahora: datetime | None = None) -> int:
+        """Lo que se cobra hoy por persona en la clase indicada (tarifa con descuento si hay promocion)."""
+        base = self.costo_primera if primera else self.costo
+        return aplicar_descuento(base, self.porcentaje_promocion(ahora))
+
+    @property
+    def promocion(self) -> dict | None:
+        porcentaje = self.porcentaje_promocion()
+        return {"porcentaje": porcentaje} if porcentaje else None
+
+    @property
+    def costo_efectivo(self) -> int:
+        return self.tarifa_efectiva(False)
+
+    @property
+    def costo_primera_efectivo(self) -> int:
+        return self.tarifa_efectiva(True)
+
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Vuelo {self.codigo} {self.estado}>"
+
+
+class Promocion(Base):
+    """Descuento porcentual sobre un vuelo programado (HU25, Sprint 3).
+
+    Una sola promocion ACTIVA por vuelo (indice unico parcial): al aplicar otra, la anterior pasa a
+    `activa = False` sin borrarse. Vale hasta `vuelo.salida_utc`; no toca `vuelo.costo` ni los tiquetes ya
+    vendidos (el tiquete guarda lo que se pago en `tiquete.precio`).
+    """
+
+    __tablename__ = "promocion"
+    __table_args__ = (
+        CheckConstraint("porcentaje >= 1 AND porcentaje <= 100", name="ck_promocion_porcentaje"),
+        Index(
+            "uq_promocion_vuelo_activa",
+            "id_vuelo",
+            unique=True,
+            postgresql_where=text("activa"),
+            sqlite_where=text("activa"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_vuelo: Mapped[int] = mapped_column(ForeignKey("vuelo.id", ondelete="CASCADE"), nullable=False, index=True)
+    # NULL si el administrador se elimina (HU23), igual que `vuelo.id_administrador`.
+    id_administrador: Mapped[int | None] = mapped_column(
+        ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True
+    )
+    porcentaje: Mapped[int] = mapped_column(Integer, nullable=False)
+    creada_en: Mapped[datetime] = mapped_column(FechaUTC, nullable=False, server_default=func.now())
+    activa: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
 
 
 class Busqueda(Base):
@@ -224,29 +289,3 @@ class Asiento(Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Asiento {self.numero} {self.clase.value} {self.estado.value}>"
-
-
-# Agregar al final de models.py. Los imports adicionales son intencionales.
-from sqlalchemy import Index, text, true
-
-
-class Promocion(Base):
-    """Historial de descuentos por vuelo (HU25)."""
-
-    __tablename__ = "promocion"
-    __table_args__ = (
-        CheckConstraint("porcentaje BETWEEN 1 AND 100", name="ck_promocion_porcentaje"),
-        Index("uq_promocion_vuelo_activa", "id_vuelo", unique=True,
-              postgresql_where=text("activa"), sqlite_where=text("activa")),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    id_vuelo: Mapped[int] = mapped_column(
-        ForeignKey("vuelo.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    id_administrador: Mapped[int | None] = mapped_column(
-        ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True
-    )
-    porcentaje: Mapped[int] = mapped_column(Integer, nullable=False)
-    creada_en: Mapped[datetime] = mapped_column(FechaUTC, nullable=False, server_default=func.now())
-    activa: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())

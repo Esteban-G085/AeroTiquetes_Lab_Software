@@ -1,5 +1,5 @@
 import { http } from '@/services/http'
-import { publicarMensaje, misMensajes, listarMensajes, responderMensaje } from './api'
+import { publicarMensaje, listarMisMensajes, listarMensajesAdmin, responderMensaje } from './api'
 
 let seen
 const reply = (data, status = 200) => {
@@ -15,16 +15,16 @@ describe('API de mensajería (HU32/HU33)', () => {
     expect(JSON.parse(seen.data)).toEqual({ asunto: 'Ayuda', contenido: 'Hola' })
   })
 
-  it('misMensajes -> GET /mensajes/mios', async () => {
+  it('listarMisMensajes -> GET /mensajes/mios', async () => {
     reply([{ id: 1 }])
-    await expect(misMensajes()).resolves.toEqual([{ id: 1 }])
+    await expect(listarMisMensajes()).resolves.toEqual([{ id: 1 }])
     expect(seen.method).toBe('get')
     expect(seen.url).toBe('/mensajes/mios')
   })
 
-  it('listarMensajes -> GET /admin/mensajes', async () => {
+  it('listarMensajesAdmin -> GET /admin/mensajes', async () => {
     reply([{ id: 1 }, { id: 2 }])
-    await expect(listarMensajes()).resolves.toEqual([{ id: 1 }, { id: 2 }])
+    await expect(listarMensajesAdmin()).resolves.toEqual([{ id: 1 }, { id: 2 }])
     expect(seen.method).toBe('get')
     expect(seen.url).toBe('/admin/mensajes')
   })

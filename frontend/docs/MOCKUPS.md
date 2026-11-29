@@ -72,5 +72,42 @@ Mockups de referencia: `Historias_de_Usuario.docx`. Las HU del plan (6–14) se 
 | 14 | Dos columnas Compras / Reservas | Pestañas con filtro Todas / Activas / Canceladas | Mejor en móvil |
 | 15–17 | Logos de bancos | Tarjeta genérica «Crédito / Débito» con •••• últimos 4 | No se validan bancos y los logos son marcas de terceros |
 | 15 | Solo «Depositar» | Solo «Agregar saldo» (se retiró «Establecer saldo») | Decisión: solo recargas, por riesgo de fraude; ver preguntas 1 y 2 del contrato |
+| 29 | Tarjetas con viñetas | Tarjeta con imagen/portada, ruta, fecha, precio y «Reservar o comprar» | SRS Noticias RF03 |
+| 20 | Campos **no editables** (aerolínea/código, origen, destino) y **editables** (fecha, hora, costo) | Editables: fecha, hora, **origen, destino, duración** y costo | El plan nuevo (B2-12, F2-11) pide todos los campos; **contradice el mockup y el SRS RF09** → pregunta 5 del contrato |
+| 20 | Aviso «Solo se puede editar un vuelo que aún no haya sucedido, no tenga tiquetes vendidos…» | El formulario se bloquea con esa explicación según `estado` y `tiquetes_vendidos` | HU20 |
+| 21 | Opciones «Sin tiquetes / Causa de fuerza mayor» | Campo «Causa de fuerza mayor» (obligatorio si hay tiquetes vendidos) + confirmación | HU21; equivalente más claro |
+| 22 | Total, nacionales, internacionales; búsqueda por número de vuelo; filtros; botones «Cancelar / Guardar vuelo» | Todo menos los botones (es un histórico de solo lectura) + filtro por estado | HU22: «consultar» |
 
-> Noticias (HU11) y administración de vuelos (HU12–HU14): pantallas de F1 integradas en `features/noticias` y `features/vuelos`, con el backend implementado en la integración del Sprint 2.
+
+---
+
+# Sprint 3 — Tiquete, sillas, check-in, promoción, cancelación y mensajería
+
+Mockups de referencia: `Historias_de_Usuario.docx` (números del documento = números del plan para estas HU).
+
+| HU | Pantalla | Ruta | Rol | Estado |
+|---|---|---|---|---|
+| 25 | Aplicar promoción (diálogo en la lista de vuelos) | `/admin/vuelos` | Administrador | ✅ F2-16 |
+| 26 | Gestionar pasajeros afectados | `/admin/vuelos/:id/afectados` (tras `/cancelar`) | Administrador | ✅ F2-17 |
+| 27 | Reubicar pasajero (diálogo) | `/admin/vuelos/:id/afectados` | Administrador | ✅ F2-17 |
+| 28 | Reintegrar dinero (confirmación) | `/admin/vuelos/:id/afectados` | Administrador | ✅ F2-17 |
+| 32 | Publicar mensaje (muro) | `/mensajes` | Cliente | ✅ F1-17 |
+| 33 | Seguimiento de solicitudes; responder (mínimo) | `/mensajes` · `/admin/mensajes` | Cliente · Administrador | ✅ F1-17 · F2-18 |
+| 34 | Realizar check-in (con sesión) | `/tiquetes/:id/check-in` | Cliente | ✅ F1-21 |
+| 35 | Check-in rápido | `/check-in` | Visitante / cliente | ✅ F1-22 |
+| 36 | Mi tiquete | `/tiquetes/:id` | Cliente | ✅ F1-18 |
+| 37 | Seleccionar / cambiar silla | `/tiquetes/:id` | Cliente | ✅ F1-19/20 |
+| 38 | Seleccionar silla en el check-in rápido | `/check-in` (paso «Silla») | Visitante | ✅ F1-22 |
+
+## Diferencias entre mockup y plan/SRS (decididas aquí; informar al PO)
+| HU | Mockup | Se implementó | Motivo |
+|---|---|---|---|
+| 25 | Pantalla con campos «Cupos disponibles» y «Vigencia» | Diálogo solo con el descuento (%) y la vista previa del precio | D6: la vigencia es la salida del vuelo y los cupos no se configuran; no se piden datos que el backend no usa |
+| 26 | «Pasajeros afectados: 18» y lista con Reubicar / Reintegrar | Igual + resumen (afectados / pendientes / resueltos), filtro y estado por pasajero | HU26: «distingue pendientes y resueltos y bloquea decisiones duplicadas» |
+| 27 | «Valor del tiquete $420.000» y «12 cupos disponibles» | Lista de alternativas, cada una con su precio (igual al pagado) y cupos | D8 |
+| 28 | Muestra «+ $420.000» a la billetera | Confirmación con el monto, el titular y «una sola vez» | HU28 |
+| 33 | Estado «Respondido / Pendiente» | «Respondido / Sin respuesta» + nombre del administrador y fecha | HU33: «el estado “sin respuesta” es claro» |
+| 34 | Campo «Documento del viajero» editable | Datos del viajero tomados del tiquete (autocompletado, sin editar) | HU34: autocompletado desde la cuenta |
+| 36 | Silla «34C», «filas» | Sillas numeradas | SRS: 150/250 sillas numeradas |
+| 37 | Leyenda de 5 estados | + «Elegida» (la que se marcó antes de confirmar) | Distinguir la nueva elección de la actual |
+| 38 | Stepper «Datos → Silla → Pasabordo» | Igual (paso «Tu tiquete» en lugar de «Datos») | Mismo flujo para ambos check-in |

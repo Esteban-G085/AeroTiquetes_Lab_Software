@@ -14,6 +14,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import BigInteger, cast, func, select, update as sa_update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.vuelos.models import (
@@ -25,6 +26,7 @@ from app.modules.vuelos.models import (
     EstadoAsiento,
     EstadoVuelo,
     GrupoInternacional,
+    Promocion,
     TipoVuelo,
     Vuelo,
     codigo_para,
@@ -226,12 +228,18 @@ def _rango_del_dia(dia: date) -> tuple[datetime, datetime]:
 
 
 def _columna_precio(clase: ClaseVuelo | None):
-    from app.modules.vuelos.models import Promocion
+    """Tarifa cobrada: `costo_primera` para primera, `costo` (económica) en los demás casos, con la
+    promoción activa aplicada (HU25, D6). Misma fórmula que `aplicar_descuento` (redondeo al peso más
+    cercano). El `cast(BigInteger)` evita desbordamiento de int32 en PostgreSQL y mantiene el
+    redondeo entero también en SQLite.
+    """
     base = Vuelo.costo_primera if clase == ClaseVuelo.PRIMERA else Vuelo.costo
-    porcentaje = select(Promocion.porcentaje).where(
-        Promocion.id_vuelo == Vuelo.id, Promocion.activa.is_(True)
-    ).correlate(Vuelo).scalar_subquery()
-    # División entera explícita para PostgreSQL y SQLite; evita desbordamiento de int32.
+    porcentaje = (
+        select(Promocion.porcentaje)
+        .where(Promocion.id_vuelo == Vuelo.id, Promocion.activa.is_(True))
+        .correlate(Vuelo)
+        .scalar_subquery()
+    )
     return (cast(base, BigInteger) * (100 - func.coalesce(porcentaje, 0)) + 50) // 100
 
 
@@ -348,24 +356,32 @@ def _vuelo_o_404(db: Session, id_vuelo: int) -> Vuelo:
     return vuelo
 
 
-def cancelar_vuelo(db: Session, id_vuelo: int, motivo: str | MotivoCancelacion | None = None) -> Vuelo:
-    """HU13: cancela un vuelo `programado` y libera sus cupos (vuelven a la capacidad del tipo).
+def cancelar_vuelo(
+    db: Session, id_vuelo: int, causa: str | MotivoCancelacion | None = None, motivo: str | None = None
+) -> Vuelo:
+    """HU13/HU26: cancela un vuelo `programado`. Sus tiquetes activos NO se reintegran solos (D7): quedan con
+    `decision_cancelacion = pendiente` y el administrador decide cada uno (reubicar o reintegrar, HU27/HU28).
 
-    Si el vuelo tiene tiquetes vendidos, `motivo` es obligatorio y debe ser una causa prefijada
-    (`MotivoCancelacion`). Los ganchos de `ALCANCELAR_VUELO` corren en la misma transaccion: si uno
-    falla, el vuelo no queda cancelado. La causa se valida, pero no se persiste.
+    Si el vuelo tiene tiquetes vendidos, `causa` es obligatoria y debe ser una causa prefijada
+    (`MotivoCancelacion`). Por compatibilidad con el Sprint 2, si no llega `causa` y `motivo` es el codigo de
+    una causa, se usa como causa; si no, `motivo` es solo un detalle libre. Los ganchos de `ALCANCELAR_VUELO`
+    corren en la misma transaccion: si uno falla, el vuelo no queda cancelado. La causa no se persiste.
     """
-    causa = None
-    if motivo is not None:
-        valor = motivo.value if isinstance(motivo, MotivoCancelacion) else str(motivo).strip()
+    candidata = causa
+    if candidata is None and motivo is not None and motivo.strip() in {m.value for m in MotivoCancelacion}:
+        candidata = motivo.strip()
+    elegida = None
+    if candidata is not None:
+        valor = candidata.value if isinstance(candidata, MotivoCancelacion) else str(candidata).strip()
         if valor:
             try:
-                causa = MotivoCancelacion(valor)
+                elegida = MotivoCancelacion(valor)
             except ValueError:
                 raise _error(
                     "La causa de cancelacion no es valida.", 422, "validacion",
-                    fields={"motivo": "Selecciona una causa válida."},
+                    fields={"causa": "Selecciona una causa válida."},
                 )
+    causa = elegida
 
     vuelo = _vuelo_o_404(db, id_vuelo)
     sincronizar_estados(db)
@@ -387,7 +403,7 @@ def cancelar_vuelo(db: Session, id_vuelo: int, motivo: str | MotivoCancelacion |
             "Cuando el vuelo tiene tiquetes vendidos se requiere una causa prefijada de cancelacion.",
             422,
             "validacion",
-            fields={"motivo": "Selecciona la causa de la cancelación."},
+            fields={"causa": "Selecciona la causa de la cancelación."},
         )
 
     vuelo.estado = EstadoVuelo.CANCELADO
@@ -702,3 +718,37 @@ def liberar_asientos(db: Session, ids_asientos: list[int]) -> int:
     )
     db.flush()
     return res.rowcount or 0
+
+
+# ---------------------------------------------------------------------------
+# Promociones (Sprint 3, B2-17; HU25)
+# ---------------------------------------------------------------------------
+def aplicar_promocion(db: Session, id_vuelo: int, porcentaje: int, id_administrador: int) -> Promocion:
+    """Aplica un descuento a un vuelo programado que no ha salido. La promocion activa anterior (si habia) pasa a
+    inactiva sin borrarse: solo hay una activa por vuelo (D6). No modifica `vuelo.costo` ni tiquetes ya vendidos."""
+    vuelo = _vuelo_o_404(db, id_vuelo)
+    ahora = datetime.now(timezone.utc)
+    if vuelo.estado != EstadoVuelo.PROGRAMADO or vuelo.salida_utc <= ahora:
+        raise _error(
+            "Solo se puede aplicar una promocion a un vuelo programado que aun no ha salido.", 409, "promocion_no_aplicable"
+        )
+    try:
+        db.execute(sa_update(Promocion).where(Promocion.id_vuelo == id_vuelo, Promocion.activa.is_(True)).values(activa=False))
+        nueva = Promocion(id_vuelo=id_vuelo, id_administrador=id_administrador, porcentaje=porcentaje, activa=True)
+        db.add(nueva)
+        db.commit()
+    except IntegrityError:  # dos administradores aplicaron a la vez: gana uno solo
+        db.rollback()
+        raise _error("Otra promocion se aplico al mismo tiempo. Intenta de nuevo.", 409, "conflicto_concurrencia")
+    db.refresh(nueva)
+    return nueva
+
+
+def quitar_promocion(db: Session, id_vuelo: int) -> None:
+    """Desactiva (no borra) la promocion activa del vuelo. 404 si no tenia ninguna."""
+    _vuelo_o_404(db, id_vuelo)
+    res = db.execute(sa_update(Promocion).where(Promocion.id_vuelo == id_vuelo, Promocion.activa.is_(True)).values(activa=False))
+    if (res.rowcount or 0) == 0:
+        db.rollback()
+        raise _error("El vuelo no tiene una promocion activa.", 404, "promocion_no_encontrada")
+    db.commit()

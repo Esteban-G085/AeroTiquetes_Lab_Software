@@ -18,9 +18,9 @@ export default function VueloDetalle({ vuelo, acciones, admin = false }) {
   const destino = vuelo.destino ?? {}
   const cuposEconomica = vuelo.cupos_economica ?? 0
   const cuposPrimera = vuelo.cupos_primera ?? 0
-  const descuento = Number(vuelo.promocion_porcentaje ?? 0)
-  const tarifaEconomica = vuelo.precio_efectivo_economica ?? vuelo.precio_efectivo ?? vuelo.costo
-  const tarifaPrimera = vuelo.precio_efectivo_primera ?? vuelo.costo_primera ?? vuelo.costo
+  const descuento = Number(vuelo.promocion?.porcentaje ?? vuelo.promocion_porcentaje ?? 0)
+  const tarifaEconomica = vuelo.costo_efectivo ?? vuelo.precio_efectivo_economica ?? vuelo.precio_efectivo ?? vuelo.costo
+  const tarifaPrimera = vuelo.costo_primera_efectivo ?? vuelo.precio_efectivo_primera ?? vuelo.costo_primera ?? vuelo.costo
 
   return (
     <Card className="at-detail at-enter">

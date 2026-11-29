@@ -5,10 +5,11 @@ Lectura (B2-06, B2-07) y programacion (B2-05) sobre la base de datos.
 
 Contrato: `frontend/docs/CONTRATO_VUELOS.md`.
 """
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, status
 
 from app.core.deps import DbSession, require_roles
 from app.core.errors import AppError
+from app.modules.tiquetes.schemas import CancelacionVueloOut, afectado_de
 from app.modules.vuelos import service
 from app.modules.vuelos.models import EstadoVuelo
 from app.modules.vuelos.schemas import (
@@ -16,6 +17,8 @@ from app.modules.vuelos.schemas import (
     CiudadOut,
     ListaCiudades,
     PaginaVuelos,
+    PromocionIn,
+    PromocionOut,
     UsoCiudad,
     VueloCancelar,
     VueloCrear,
@@ -157,20 +160,49 @@ def editar_vuelo(id: int, datos: VueloEditar, db: DbSession):
 
 @router.patch(
     "/admin/vuelos/{id}/cancelar",
-    response_model=VueloOut,
+    response_model=CancelacionVueloOut,
     tags=["Administracion de vuelos"],
     dependencies=[_SOLO_ADMIN],
 )
 def cancelar_vuelo(id: int, db: DbSession, datos: VueloCancelar = Body(default=VueloCancelar())):
-    """Cancela un vuelo `programado` (HU13): pasa a `cancelado` y libera sus cupos.
+    """Cancela un vuelo `programado` (HU13, HU26): pasa a `cancelado` y devuelve `{ vuelo, afectados }`.
 
-    Si el vuelo tiene tiquetes vendidos, `motivo` es obligatorio y debe ser el codigo de una causa
-    prefijada (`MotivoCancelacion`). 404 si no existe; 409 si ya esta cancelado o ya salio; 422 si
-    falta el motivo o no es una causa valida.
+    NO reintegra automaticamente (D7): cada tiquete vendido o reservado queda con `decision_cancelacion =
+    pendiente` y el administrador lo reubica o reintegra uno por uno (`POST /admin/tiquetes/{id}/reubicar` o
+    `/reintegrar`). Si hay tiquetes vendidos, `causa` es obligatoria (codigo de `MotivoCancelacion`). 404 si no
+    existe; 409 si ya esta cancelado o ya salio; 422 si falta la causa o no es valida.
     """
-    vuelo = service.cancelar_vuelo(db, id, datos.motivo)
+    from app.modules.tiquetes import service as tiquetes_service
+
+    vuelo = service.cancelar_vuelo(db, id, datos.causa, datos.motivo)
     conteo = service.contar_tiquetes_vendidos(db, [vuelo.id])
-    return vuelo_con_tiquetes_vendidos(vuelo, conteo.get(vuelo.id, 0))
+    return CancelacionVueloOut(
+        vuelo=vuelo_con_tiquetes_vendidos(vuelo, conteo.get(vuelo.id, 0)),
+        afectados=[afectado_de(t) for t in tiquetes_service.afectados_de_vuelo(db, vuelo.id)],
+    )
+
+
+@router.post(
+    "/admin/vuelos/{id}/promocion",
+    response_model=PromocionOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Administracion de vuelos"],
+)
+def aplicar_promocion(id: int, datos: PromocionIn, db: DbSession, administrador=Depends(require_roles("administrador"))):
+    """Aplica una promocion (HU25): descuento entero de 1 a 100 sobre la tarifa vigente de un vuelo programado.
+    Reemplaza la promocion activa anterior (queda inactiva). Vale hasta la salida; no cambia `costo` ni los tiquetes ya vendidos."""
+    return service.aplicar_promocion(db, id, datos.porcentaje, administrador.id)
+
+
+@router.delete(
+    "/admin/vuelos/{id}/promocion",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["Administracion de vuelos"],
+    dependencies=[_SOLO_ADMIN],
+)
+def quitar_promocion(id: int, db: DbSession):
+    """Desactiva la promocion activa del vuelo (no la borra). 404 si no tiene ninguna."""
+    service.quitar_promocion(db, id)
 
 
 @router.post(
@@ -201,38 +233,3 @@ def programar_vuelo(
         background_tasks.add_task(gancho, vuelo.id)
     return respuesta
 
-
-# ---------------------------------------------------------------------------
-# Promociones (HU25, B2-17). El precio con descuento no modifica `vuelo.costo`.
-# ---------------------------------------------------------------------------
-from app.modules.vuelos import promocion_service
-from app.modules.vuelos.promocion_schemas import PromocionIn, PromocionOut
-
-
-@router.post(
-    "/admin/vuelos/{id}/promocion",
-    response_model=PromocionOut,
-    status_code=status.HTTP_201_CREATED,
-    tags=["Administracion de vuelos"],
-)
-def aplicar_promocion_vuelo(
-    id: int,
-    datos: PromocionIn,
-    db: DbSession,
-    administrador=Depends(require_roles("administrador")),
-):
-    return promocion_service.aplicar_promocion(
-        db, id, administrador.id, datos.porcentaje
-    )
-
-
-@router.delete(
-    "/admin/vuelos/{id}/promocion",
-    status_code=status.HTTP_204_NO_CONTENT,
-    response_class=Response,
-    tags=["Administracion de vuelos"],
-    dependencies=[_SOLO_ADMIN],
-)
-def desactivar_promocion_vuelo(id: int, db: DbSession):
-    promocion_service.desactivar_promocion(db, id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

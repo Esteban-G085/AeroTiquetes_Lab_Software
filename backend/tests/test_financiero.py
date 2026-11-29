@@ -112,22 +112,23 @@ def test_compra_y_cancelacion_registran_compra_y_reintegro(client, db_session, c
     )
 
 
-def test_cancelar_vuelo_registra_reintegro_por_cliente(client, db_session, adm, con_saldo):
+def test_cancelar_vuelo_no_reintegra_solo_y_cada_reintegro_queda_registrado_por_tiquete(client, db_session, adm, con_saldo):
+    """Sprint 3 (D7): cancelar no mueve dinero; el administrador decide por tiquete y cada reintegro es un movimiento."""
     vuelo = _programar(client, adm)
     objeto = db_session.get(Vuelo, vuelo["id"])
     compra = client.post(
         "/compras", json=_cuerpo(_item(objeto, [_viajero(1), _viajero(2)])), headers=con_saldo
     ).json()
 
-    resp = client.patch(
-        f"/admin/vuelos/{vuelo['id']}/cancelar",
-        json={"motivo": "clima"},
-        headers=adm,
-    )
+    resp = client.patch(f"/admin/vuelos/{vuelo['id']}/cancelar", json={"causa": "clima"}, headers=adm)
     assert resp.status_code == 200, resp.text
-    assert _saldo(client, con_saldo) == 5_000_000  # el reintegro devuelve todo lo pagado
+    assert _saldo(client, con_saldo) == 5_000_000 - compra["total"]  # nada se devuelve automaticamente
 
-    movimientos = _movimientos(db_session)
-    assert [(m.tipo, m.monto, m.referencia) for m in movimientos][-1] == (
-        TipoMovimiento.REINTEGRO, compra["total"], f"cancelacion-vuelo:{vuelo['id']}",
+    for t in compra["tiquetes"]:
+        assert client.post(f"/admin/tiquetes/{t['id']}/reintegrar", headers=adm).status_code == 200
+    assert _saldo(client, con_saldo) == 5_000_000
+
+    movimientos = [m for m in _movimientos(db_session) if m.tipo == TipoMovimiento.REINTEGRO]
+    assert sorted((m.monto, m.referencia) for m in movimientos) == sorted(
+        (t["precio"], f"cancelacion-vuelo:{vuelo['id']}:tiquete:{t['id']}") for t in compra["tiquetes"]
     )

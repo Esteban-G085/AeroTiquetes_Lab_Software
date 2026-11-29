@@ -162,16 +162,38 @@ en `../frontend/docs/CONTRATO_VUELOS.md` (y `CONTRATO_ADMIN_VUELOS_NOTICIAS.md` 
 Contrato completo para el frontend: `../frontend/docs/CONTRATO_COMPRAS.md`. Postman: `postman/AeroTiquetes.postman_collection.json`
 (Auth, perfil, administradores, compra y reserva, billetera y tarjetas) y `postman/AeroTiquetes_Vuelos_Busqueda.postman_collection.json`.
 
+### Tiquetes, check-in, pasabordo, promociones y mensajes (Sprint 3)
+
+| Metodo | Ruta | HU |
+|---|---|---|
+| GET | `/tiquetes/{id}` (con `checkin_en`, `cambios_silla`, `decision_cancelacion`, `pasabordo`) | 36 |
+| GET | `/tiquetes/{id}/asientos` (150 nacional / 250 internacional, `estado_visual`) | 36, 37 |
+| PATCH | `/tiquetes/{id}/silla` (un solo cambio, solo antes del check-in) | 37 |
+| POST | `/tiquetes/{id}/check-in` (`asiento_id` opcional; crea el pasabordo y lo envia por correo en PDF) | 34, 38 |
+| GET | `/tiquetes/{id}/pasabordo` (PDF) | 34 |
+| POST | `/check-in/rapido/validar` · `/confirmar` · `/pasabordo` y GET `/check-in/rapido/asientos` (sin sesion: codigo de reserva + documento) | 35, 38 |
+| POST / DELETE | `/admin/vuelos/{id}/promocion` (descuento 1-100 %, hasta la salida; reemplaza la activa) | 25 |
+| PATCH | `/admin/vuelos/{id}/cancelar` `{causa, motivo?}` → `{vuelo, afectados}` | 26 |
+| GET | `/admin/vuelos/{id}/afectados` · `/admin/vuelos/{id}/alternativas?tiquete_id=` | 26, 27 |
+| POST | `/admin/tiquetes/{id}/reubicar` `{id_vuelo}` · `/admin/tiquetes/{id}/reintegrar` | 27, 28 |
+| POST / GET | `/mensajes` · `/mensajes/mios` (cliente) | 32 |
+| GET / POST | `/admin/mensajes` · `/admin/mensajes/{id}/respuesta` (administrador) | 33 |
+
+Migraciones: `021_promociones` y `022_checkin_pasabordo` (encadenadas despues de `020`). El pasabordo se genera con reportlab
+(PDF con QR) y se adjunta al correo al enviarlo desde la bandeja de salida; las copias se guardan en `backend/storage/pasabordos/`
+(ignorada por git). Contrato para el frontend: `../frontend/docs/CONTRATO_SPRINT3.md`.
+
 ## Para integrar con el frontend
 
 - **Error unico:** `{ "error": { "code", "message", "fields" } }`. Lancen `AppError` (`app/core/errors.py`).
 - **Proteger rutas:** `Depends(require_roles("administrador"))` (acepta varios roles). Los permisos por rol son fijos; ya no hay matriz de modulos.
 - **Usuario actual:** `CurrentUser` (`app/core/deps.py`); `usuario.rol` es `RolNombre`.
 - **Nuevo modulo:** crear `app/modules/<x>/`, importar sus modelos en `alembic/env.py` y en `tests/conftest.py`, y montar el router en `app/main.py`.
-- **Migraciones:** encadenar despues de `017_noticia_eliminada` (`alembic heads` debe tener una sola cabeza); nunca editar una migracion ya mergeada.
+- **Migraciones:** encadenar despues de `022_checkin_pasabordo` (`alembic heads` debe tener una sola cabeza); nunca editar una migracion ya mergeada.
 - **Fechas:** se guardan en UTC con `FechaUTC` (`app/core/tipos.py`) y se muestran en la zona de cada ciudad.
 - **CORS:** configurado para `http://localhost:5173` y `http://127.0.0.1:5173` (`CORS_ORIGINS`). La comparación es exacta: si el front se abre con otra URL (por ejemplo la de red que muestra Vite), hay que añadir ese origen.
-- **Cancelar un vuelo (B2-13):** al cancelar un vuelo, llamar a `app.modules.compras.service.reintegrar_vuelo_cancelado(db, id_vuelo)` para
-  cancelar los tiquetes vendidos y devolver el dinero a la billetera de cada cliente (devuelve `{"tiquetes", "reintegrado"}` y hace commit).
+- **Cancelar un vuelo (Sprint 3, D7):** cancelar un vuelo **ya no reintegra solo**. `vuelos.service.cancelar_vuelo` llama a
+  `app.modules.compras.service.marcar_afectados_vuelo_cancelado`, que deja cada tiquete vendido con `decision_cancelacion = pendiente`;
+  el administrador decide por tiquete (`POST /admin/tiquetes/{id}/reubicar` o `/reintegrar`, una sola vez cada uno).
 - **Dinero:** enteros en COP. El saldo y los tiquetes se modifican con `UPDATE ... WHERE` atomicos (nunca leer-y-escribir), por eso dos compras
   simultaneas no pueden dejar el saldo negativo ni vender el mismo cupo, silla o documento dos veces.

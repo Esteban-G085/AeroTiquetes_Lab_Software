@@ -10,8 +10,8 @@ const BASE = {
   id: 9, codigo: 'AT-0009', estado: 'programado',
   salida_utc: new Date(Date.now() + 3 * 86_400_000).toISOString(),
   costo: 200000, costo_primera: 400000,
-  precio_efectivo_economica: 200000, precio_efectivo_primera: 400000,
-  promocion_porcentaje: 0,
+  costo_efectivo: 200000, costo_primera_efectivo: 400000,
+  promocion: null,
 }
 
 const montar = (extra = {}, onCambio = vi.fn()) => render(
@@ -48,9 +48,9 @@ describe('PromocionPanel (HU25)', () => {
     api.desactivarPromocion.mockResolvedValue(undefined)
     const onCambio = vi.fn()
     montar({
-      promocion_porcentaje: 50,
-      precio_efectivo_economica: 100000,
-      precio_efectivo_primera: 200000,
+      promocion: { porcentaje: 50 },
+      costo_efectivo: 100000,
+      costo_primera_efectivo: 200000,
     }, onCambio)
 
     expect(screen.getByText('50% de descuento vigente')).toBeInTheDocument()
@@ -67,6 +67,6 @@ describe('PromocionPanel (HU25)', () => {
   it('un vuelo cancelado no ofrece promociones', () => {
     montar({ estado: 'cancelado' })
     expect(screen.queryByRole('button', { name: /Aplicar promoción/ })).not.toBeInTheDocument()
-    expect(screen.getByText(/no admite promociones/)).toBeInTheDocument()
+    expect(screen.getByText(/Solo se aplica promoción/)).toBeInTheDocument()
   })
 })

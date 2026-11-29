@@ -137,35 +137,3 @@ def eliminar_noticia_admin(id: int, db: DbSession):
     if not service.eliminar_noticia(db, id):
         raise AppError("La noticia no existe.", status_code=status.HTTP_404_NOT_FOUND, code="noticia_no_encontrada")
     return None
-
-
-# ---------------------------------------------------------------------------
-# Mensajería cliente → administradores (HU32/HU33, B2-20). Bandeja mínima: la
-# bandeja completa del administrador (HU41) queda para la Iteración 4.
-# ---------------------------------------------------------------------------
-from app.modules.noticias import mensajes
-
-
-@router.post("/mensajes", response_model=mensajes.MensajeOut, status_code=201)
-def publicar_mensaje(datos: mensajes.MensajeIn, db: DbSession, cliente=_SOLO_CLIENTE):
-    return mensajes.publicar(db, cliente.id, datos)
-
-
-@router.get("/mensajes/mios", response_model=list[mensajes.MensajeOut])
-def mis_mensajes(db: DbSession, cliente=_SOLO_CLIENTE):
-    return mensajes.listar(db, cliente.id)
-
-
-@router.get("/admin/mensajes", response_model=list[mensajes.MensajeAdminOut])
-def bandeja_mensajes(db: DbSession, admin=Depends(require_roles("administrador"))):
-    return mensajes.listar_todos(db)
-
-
-@router.post("/admin/mensajes/{id}/respuesta", response_model=mensajes.RespuestaOut, status_code=201)
-def responder_mensaje(
-    id: int,
-    datos: mensajes.RespuestaIn,
-    db: DbSession,
-    admin=Depends(require_roles("administrador")),
-):
-    return mensajes.responder(db, id, admin.id, datos)

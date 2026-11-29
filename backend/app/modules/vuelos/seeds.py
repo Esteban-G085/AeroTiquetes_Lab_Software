@@ -88,7 +88,14 @@ def asegurar_ciudades(db: Session) -> int:
 
     departamentos = mapa_departamentos(db)
     cambios = 0
+    # Las ciudades del exterior pueden haberse creado antes con el catalogo de facturacion (sin grupo):
+    # sin `grupo_internacional` no se podrian programar vuelos internacionales. Se completa si falta.
+    grupo_por_codigo = {d["codigo"]: d["grupo_internacional"] for d in CIUDADES_SEMILLA if d["grupo_internacional"]}
     for ciudad in db.scalars(select(Ciudad)):
+        grupo = grupo_por_codigo.get(ciudad.codigo)
+        if grupo is not None and ciudad.grupo_internacional is None:
+            ciudad.grupo_internacional = grupo
+            cambios += 1
         id_departamento = departamentos.get(CIUDAD_DEPARTAMENTO.get(ciudad.codigo, ""))
         if id_departamento and ciudad.id_departamento != id_departamento:
             ciudad.id_departamento = id_departamento

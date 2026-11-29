@@ -7,7 +7,8 @@ import { evaluarPromocion, validarPromocion } from '../rules'
 
 /**
  * HU25 — Aplicar, reemplazar o retirar la promoción de un vuelo (solo administrador).
- * Los precios mostrados vienen del backend (`precio_efectivo_*`); el front no calcula descuentos.
+ * Los precios mostrados vienen del backend (`costo_efectivo` / `costo_primera_efectivo`, con aliases
+ * `precio_efectivo_*` para el panel B2); el front no calcula descuentos.
  * `onCambio` recarga la ficha para que el panel y la tabla reflejen el estado guardado.
  */
 export default function PromocionPanel({ vuelo, onCambio }) {
@@ -17,7 +18,7 @@ export default function PromocionPanel({ vuelo, onCambio }) {
   const [guardando, setGuardando] = useState(false)
   const [confirmarRetiro, setConfirmarRetiro] = useState(false)
 
-  const activa = Number(vuelo?.promocion_porcentaje ?? 0)
+  const activa = Number(vuelo?.promocion?.porcentaje ?? vuelo?.promocion_porcentaje ?? 0)
   const { puede, motivo } = evaluarPromocion(vuelo)
 
   async function aplicar(e) {
@@ -72,14 +73,14 @@ export default function PromocionPanel({ vuelo, onCambio }) {
         <div>
           <dt>Económica</dt>
           <dd>
-            {formatPrice(vuelo?.precio_efectivo_economica ?? vuelo?.costo ?? 0)}
+            {formatPrice(vuelo?.costo_efectivo ?? vuelo?.precio_efectivo_economica ?? vuelo?.costo ?? 0)}
             {activa > 0 && <span className="vu-promocion__antes"> antes {formatPrice(vuelo?.costo ?? 0)}</span>}
           </dd>
         </div>
         <div>
           <dt>Primera clase</dt>
           <dd>
-            {formatPrice(vuelo?.precio_efectivo_primera ?? vuelo?.costo_primera ?? vuelo?.costo ?? 0)}
+            {formatPrice(vuelo?.costo_primera_efectivo ?? vuelo?.precio_efectivo_primera ?? vuelo?.costo_primera ?? vuelo?.costo ?? 0)}
             {activa > 0 && <span className="vu-promocion__antes"> antes {formatPrice(vuelo?.costo_primera ?? vuelo?.costo ?? 0)}</span>}
           </dd>
         </div>

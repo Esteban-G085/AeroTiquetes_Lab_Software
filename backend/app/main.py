@@ -31,10 +31,12 @@ from app.modules.compras.router import router as compras_router
 from app.modules.compras.service import vencer_reservas
 from app.modules.financiero import models as _financiero_models  # noqa: F401
 from app.modules.financiero.router import router as financiero_router
+from app.modules.mensajeria.router import router as mensajeria_router
 from app.modules.noticias import service as noticias_service
 from app.modules.noticias.router import router as noticias_router
 from app.modules.notificaciones import models as _notificaciones_models  # noqa: F401
 from app.modules.notificaciones.service import enviar_pendientes
+from app.modules.tiquetes.router import router as tiquetes_router
 from app.modules.usuarios.router import router as usuarios_router
 from app.modules.usuarios.service import asegurar_root_por_defecto
 from app.modules.vuelos.router import router as vuelos_router
@@ -141,7 +143,8 @@ app = FastAPI(
     title="AeroTiquetes API",
     description=(
         "Sistema de gestion de compra y reserva de tiquetes aereos en linea. "
-        "Usuarios (cuentas), Vuelos/Busqueda, Compra y reserva, Gestion financiera y Noticias."
+        "Usuarios (cuentas), Vuelos/Busqueda, Compra y reserva, Gestion financiera, Noticias, "
+        "Tiquetes (sillas, check-in y pasabordo), Promociones, Cancelacion de vuelo y Mensajeria."
     ),
     version="0.1.0",
     lifespan=lifespan,
@@ -179,6 +182,8 @@ app.include_router(catalogos_router)
 app.include_router(compras_router)
 app.include_router(financiero_router)
 app.include_router(noticias_router)
+app.include_router(tiquetes_router)
+app.include_router(mensajeria_router)
 
 
 @app.get("/salud", tags=["Sistema"])

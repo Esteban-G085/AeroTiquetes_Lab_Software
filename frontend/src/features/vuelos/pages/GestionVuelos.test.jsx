@@ -150,7 +150,7 @@ describe('CancelarVueloPage (HU13)', () => {
   }
 
   it('sin tiquetes vendidos se cancela con confirmación y sin causa obligatoria', async () => {
-    api.cancelarVuelo.mockResolvedValue(DEL_BACKEND({ estado: 'cancelado' }))
+    api.cancelarVuelo.mockResolvedValue({ vuelo: DEL_BACKEND({ estado: 'cancelado' }), afectados: [] })
     await open()
     expect(screen.getByLabelText(/Causa de la cancelación/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Cancelar vuelo' }))
@@ -158,12 +158,12 @@ describe('CancelarVueloPage (HU13)', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/no se puede deshacer/)).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sí, cancelar vuelo' }))
-    expect(api.cancelarVuelo).toHaveBeenCalledWith('12', '')
+    expect(api.cancelarVuelo).toHaveBeenCalledWith('12', { causa: '', detalle: '' })
     expect(await screen.findByRole('heading', { name: 'Vuelos programados' })).toBeInTheDocument()
   })
 
   it('con tiquetes vendidos exige elegir una causa prefijada antes de confirmar', async () => {
-    api.cancelarVuelo.mockResolvedValue(DEL_BACKEND({ estado: 'cancelado' }))
+    api.cancelarVuelo.mockResolvedValue({ vuelo: DEL_BACKEND({ estado: 'cancelado' }), afectados: [] })
     await open(DEL_BACKEND({ tiquetes_vendidos: 4 }))
     expect(screen.getByText(/4 tiquetes vendidos/)).toBeInTheDocument()
 
@@ -175,7 +175,7 @@ describe('CancelarVueloPage (HU13)', () => {
 
     await userEvent.click(boton)
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sí, cancelar vuelo' }))
-    expect(api.cancelarVuelo).toHaveBeenCalledWith('12', 'clima')
+    expect(api.cancelarVuelo).toHaveBeenCalledWith('12', { causa: 'clima', detalle: '' })
   })
 
   it('solo ofrece las causas prefijadas, sin texto libre', async () => {
@@ -195,10 +195,10 @@ describe('CancelarVueloPage (HU13)', () => {
     expect(screen.queryByRole('button', { name: 'Cancelar vuelo' })).not.toBeInTheDocument()
   })
 
-  it('si el backend rechaza, muestra el error del motivo y cierra el diálogo', async () => {
+  it('si el backend rechaza, muestra el error de la causa y cierra el diálogo', async () => {
     api.cancelarVuelo.mockRejectedValue(new ApiError({
       status: 422, message: 'Los datos enviados no son validos.',
-      fields: { motivo: 'Selecciona una causa válida.' },
+      fields: { causa: 'Selecciona una causa válida.' },
     }))
     await open(DEL_BACKEND({ tiquetes_vendidos: 4 }))
     await userEvent.selectOptions(screen.getByLabelText(/Causa de la cancelación/), 'clima')
