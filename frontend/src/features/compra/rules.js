@@ -1,6 +1,8 @@
 // Reglas de negocio de compra y reserva (SRS 3.2.2) que el front aplica para responder de inmediato.
 // Son espejo de las del backend (B1): el backend sigue siendo la autoridad. Si una regla cambia, se cambia SOLO aquí.
 
+import { precioEfectivo } from '@/utils/precio'
+
 export const MAX_TIQUETES_VUELO = 5          // RF05: por vuelo y por cliente (compra o reserva), no acumulado
 export const MAYORIA_EDAD = 18               // RF19: para todos los destinos
 export const VIGENCIA_RESERVA_H = 24         // RF04
@@ -10,18 +12,19 @@ export const CLASES = [
   { value: 'economica', label: 'Económica' },
   { value: 'primera', label: 'Primera clase' },
 ]
+/** Silla de un tiquete (`numero_silla`; `silla` por compatibilidad). El backend la asigna al azar al reservar o comprar (D1). */
+export const sillaDe = (t) => t?.numero_silla ?? t?.silla ?? null
+
 export const claseLabel = (value) => CLASES.find((c) => c.value === value)?.label ?? value
 
 /** Normaliza un documento para comparar el del viajero con el de la cuenta (espacios, puntos y guiones). */
 export const normalizarDocumento = (d) => String(d ?? '').replace(/[\s.-]/g, '').toUpperCase()
 
 /**
- * Tarifa por persona de la clase elegida (D3). El backend cobra `precio_primera` en primera clase;
- * los totales del front deben usar esta función, no `vuelo.precio` directamente.
+ * Tarifa por persona de la clase elegida (D3), ya con la promoción activa (Sprint 3, HU25). El backend cobra la tarifa de
+ * primera en primera clase y aplica el descuento; los totales del front deben usar esta función, no `vuelo.precio`.
  */
-export const precioParaClase = (vuelo, clase) => Number(
-  clase === 'primera' ? (vuelo?.precio_primera ?? vuelo?.precio ?? 0) : (vuelo?.precio ?? 0),
-)
+export const precioParaClase = (vuelo, clase) => precioEfectivo(vuelo, clase)
 
 export const GENEROS = [
   { value: 'femenino', label: 'Femenino' },

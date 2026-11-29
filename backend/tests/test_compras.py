@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import get_settings
@@ -135,95 +135,62 @@ def test_la_silla_se_asigna_al_azar_dentro_del_rango_de_la_clase(client, db_sess
     assert rango[0] <= _numero(t["numero_silla"]) <= rango[1]
 
 
-def _asientos_libres(db, vuelo, clase="economica", cantidad=1):
-    return list(db.scalars(
-        select(Asiento)
-        .where(
-            Asiento.id_vuelo == vuelo.id,
-            Asiento.estado == EstadoAsiento.DISPONIBLE,
-            Asiento.clase == ClaseAsiento(clase),
-        )
-        .order_by(Asiento.fila, Asiento.columna)
-        .limit(cantidad)
-    ))
+def _asientos_de(db, ids_tiquete):
+    db.expire_all()
+    return list(db.scalars(select(Asiento).where(Asiento.id_tiquete.in_(ids_tiquete))))
 
 
-def test_reservar_con_sillas_explicitas_actualiza_el_mapa(client, db_session, cab, v1):
-    elegidos = _asientos_libres(db_session, v1, cantidad=2)
-    ids = [a.id for a in elegidos]
+def test_reservar_asigna_sillas_al_azar_y_actualiza_el_mapa(client, db_session, cab, v1):
+    """D1 (Sprint 3): la silla NO se elige al reservar. Aunque el cliente mande `asientos`, se ignora."""
+    libre = db_session.scalars(select(Asiento).where(Asiento.id_vuelo == v1.id, Asiento.clase == ClaseAsiento.ECONOMICA)).first()
     resp = client.post(
         "/reservas",
-        json=_cuerpo(_item(v1, [_viajero(1), _viajero(2)], asientos=ids)),
+        json=_cuerpo(_item(v1, [_viajero(1), _viajero(2)], asientos=[libre.id, libre.id + 1])),
         headers=cab,
     )
     assert resp.status_code == 201, resp.text
-    assert {t["numero_silla"] for t in resp.json()["tiquetes"]} == {a.numero for a in elegidos}
+    tiquetes = resp.json()["tiquetes"]
+    asientos = _asientos_de(db_session, [t["id"] for t in tiquetes])
+    assert {a.numero for a in asientos} == {t["numero_silla"] for t in tiquetes} and len(asientos) == 2
+    assert all(a.estado == EstadoAsiento.OCUPADO for a in asientos)
 
-    db_session.expire_all()
-    actuales = db_session.scalars(select(Asiento).where(Asiento.id.in_(ids))).all()
-    assert all(a.estado == EstadoAsiento.OCUPADO and a.id_tiquete is not None for a in actuales)
 
-
-def test_reservar_rechaza_la_silla_tomada_entre_seleccion_y_pago(client, db_session, cab, v1):
-    """CASO: el cliente eligió 1A, otra operación la tomó y el pago posterior debe fallar sin cobrar."""
-    elegido = _asientos_libres(db_session, v1)[0]
-    numero = elegido.numero
-    elegido.estado = EstadoAsiento.OCUPADO  # simula a otro cliente ocupándola después de la selección
+def test_la_silla_al_azar_solo_sale_de_las_libres_de_la_clase(client, db_session, cab, v1):
+    economicas = list(db_session.scalars(select(Asiento).where(Asiento.id_vuelo == v1.id, Asiento.clase == ClaseAsiento.ECONOMICA)))
+    unica = economicas[-1]
+    for a in economicas[:-1]:
+        a.estado = EstadoAsiento.BLOQUEADO
     db_session.commit()
-
-    resp = client.post(
-        "/reservas",
-        json=_cuerpo(_item(v1, asientos=[elegido.id])),
-        headers=cab,
-    )
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["error"]["code"] == "asiento_no_disponible"
-    assert numero in resp.json()["error"]["message"]
-    assert _cupos(db_session, v1) == (25, 125)  # la operación fallida no descuenta cupos
+    t = client.post("/reservas", json=_cuerpo(_item(v1)), headers=cab).json()["tiquetes"][0]
+    assert t["numero_silla"] == unica.numero
 
 
 def test_cancelar_libera_las_sillas_del_mapa(client, db_session, cab, v1):
-    elegidos = _asientos_libres(db_session, v1)
-    ids = [a.id for a in elegidos]
-    resp = client.post(
-        "/reservas",
-        json=_cuerpo(_item(v1, asientos=ids)),
-        headers=cab,
-    )
+    resp = client.post("/reservas", json=_cuerpo(_item(v1, [_viajero(1), _viajero(2)])), headers=cab)
     assert resp.status_code == 201, resp.text
+    ids = [t["id"] for t in resp.json()["tiquetes"]]
+    assert len(_asientos_de(db_session, ids)) == 2
     assert client.post(f"/reservas/{resp.json()['id']}/cancelar", headers=cab).status_code == 200
 
-    db_session.expire_all()
-    actuales = db_session.scalars(select(Asiento).where(Asiento.id.in_(ids))).all()
-    assert all(a.estado == EstadoAsiento.DISPONIBLE and a.id_tiquete is None for a in actuales)
+    assert _asientos_de(db_session, ids) == []  # ya ninguna silla apunta a esos tiquetes
+    assert db_session.scalar(select(func.count()).select_from(Asiento).where(Asiento.id_vuelo == v1.id, Asiento.estado == EstadoAsiento.OCUPADO)) == 0
 
 
 def test_trayecto_completo_usa_sillas_distintas_por_tramo(client, db_session, cab, v1):
     regreso = _vuelo(db_session, "MDE", "BOG", en=timedelta(days=3, hours=3))
-    ida = _asientos_libres(db_session, v1, cantidad=2)
-    vuelta = _asientos_libres(db_session, regreso, cantidad=2)
     resp = client.post(
         "/reservas",
-        json=_cuerpo(_item(
-            v1,
-            [_viajero(1), _viajero(2)],
-            trayecto="completo",
-            vuelo_regreso_id=regreso.id,
-            asientos=[a.id for a in ida],
-            asientos_regreso=[a.id for a in vuelta],
-        )),
+        json=_cuerpo(_item(v1, [_viajero(1), _viajero(2)], trayecto="completo", vuelo_regreso_id=regreso.id)),
         headers=cab,
     )
     assert resp.status_code == 201, resp.text
     tiquetes = resp.json()["tiquetes"]
     assert len(tiquetes) == 4
     assert len({t["codigo_reserva"] for t in tiquetes}) == 2
-    por_tramo = {
-        tramo: {t["numero_silla"] for t in tiquetes if t["trayecto"] == tramo}
-        for tramo in ("ida", "regreso")
-    }
-    assert por_tramo["ida"] == {a.numero for a in ida}
-    assert por_tramo["regreso"] == {a.numero for a in vuelta}
+    for tramo in ("ida", "regreso"):
+        sillas = [t["numero_silla"] for t in tiquetes if t["trayecto"] == tramo]
+        assert len(sillas) == 2 and len(set(sillas)) == 2
+    assert len(_asientos_de(db_session, [t["id"] for t in tiquetes])) == 4
 
 
 def test_reservar_requiere_datos_obligatorios_del_viajero(client, cab, v1):
@@ -753,23 +720,25 @@ def test_el_saldo_nunca_queda_negativo_en_la_base_de_datos(client, db_session, c
         db_session.commit()
 
 
-# ------------------------------------------------------------------------- gancho para B2 (HU13)
-def test_si_el_administrador_cancela_el_vuelo_se_reintegran_las_compras(client, db_session, con_saldo, v1):
+# ------------------------------------------------------------------------- gancho de cancelacion de vuelo (HU13, D7)
+def test_al_cancelar_el_vuelo_los_tiquetes_quedan_pendientes_sin_reintegro_automatico(client, db_session, con_saldo, v1):
     comprado = client.post("/compras", json=_cuerpo(_item(v1, [_viajero(1), _viajero(2)])), headers=con_saldo).json()
     otro = _otro_cliente(client)
     reservado = client.post("/reservas", json=_cuerpo(_item(v1, [_viajero(7)])), headers=otro).json()
     assert _saldo(client, con_saldo) == 4_600_000
 
-    # El gancho solo hace flush: quien llama cierra la transacción (cancelar_vuelo lo hace con commit).
-    resultado = service.reintegrar_vuelo_cancelado(db_session, v1.id)
+    # El gancho solo hace flush: quien llama cierra la transaccion (cancelar_vuelo lo hace con commit).
+    assert service.marcar_afectados_vuelo_cancelado(db_session, v1.id) == 3
     db_session.commit()
-    assert resultado == {"tiquetes": 3, "reintegrado": 400_000}
-    assert _saldo(client, con_saldo) == 5_000_000
-    assert client.get(f"/compras/{comprado['id']}", headers=con_saldo).json()["estado"] == "cancelada"
-    assert client.get(f"/reservas/{reservado['id']}", headers=otro).json()["estado"] == "cancelada"
-    assert service.reintegrar_vuelo_cancelado(db_session, v1.id) == {"tiquetes": 0, "reintegrado": 0}  # idempotente
+    assert _saldo(client, con_saldo) == 4_600_000  # D7: NO se devuelve dinero solo
+    db_session.expire_all()
+    tiquetes = list(db_session.scalars(select(Tiquete).where(Tiquete.id_vuelo == v1.id)))
+    assert len(tiquetes) == 3
+    assert all(t.decision_cancelacion.value == "pendiente" and t.id_vuelo_cancelado == v1.id for t in tiquetes)
+    assert client.get(f"/compras/{comprado['id']}", headers=con_saldo).json()["estado"] == "pagada"
+    assert client.get(f"/reservas/{reservado['id']}", headers=otro).json()["estado"] == "activa"
+    assert service.marcar_afectados_vuelo_cancelado(db_session, v1.id) == 0  # idempotente
     db_session.commit()
-    assert _saldo(client, con_saldo) == 5_000_000
 
 
 # ------------------------------------------------------------------------- consultas de apoyo a la pantalla de compra

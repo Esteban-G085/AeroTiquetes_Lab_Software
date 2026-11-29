@@ -28,7 +28,10 @@ def _get_settings():
     return get_settings()
 
 
-def _enviar(destinatario: str, asunto: str, cuerpo_html: str) -> None:
+def _enviar(
+    destinatario: str, asunto: str, cuerpo_html: str, adjuntos: list[tuple[str, bytes, str]] | None = None
+) -> None:
+    """`adjuntos`: lista de (nombre de archivo, contenido, tipo MIME), p. ej. el PDF del pasabordo."""
     settings = _get_settings()
     msg = EmailMessage()
     msg["Subject"] = asunto
@@ -36,6 +39,9 @@ def _enviar(destinatario: str, asunto: str, cuerpo_html: str) -> None:
     msg["To"] = destinatario
     msg.set_content("Este correo requiere un cliente compatible con HTML.")
     msg.add_alternative(cuerpo_html, subtype="html")
+    for nombre, contenido, mime in adjuntos or []:
+        tipo, _, subtipo = mime.partition("/")
+        msg.add_attachment(contenido, maintype=tipo, subtype=subtipo, filename=nombre)
 
     try:
         # Puerto 465 (o SMTP_USE_SSL): SSL directo. El resto: STARTTLS si SMTP_USE_TLS.
@@ -190,9 +196,14 @@ def enviar_aviso_cancelacion(**datos) -> None:
     _enviar(datos["correo"], asunto, cuerpo)
 
 
-def enviar_crudo(destinatario: str, asunto: str, cuerpo_html: str) -> None:
+def enviar_crudo(
+    destinatario: str, asunto: str, cuerpo_html: str, adjuntos: list[tuple[str, bytes, str]] | None = None
+) -> None:
     """Envia un mensaje ya armado (lo usa la bandeja de salida al reintentar)."""
-    _enviar(destinatario, asunto, cuerpo_html)
+    if adjuntos:
+        _enviar(destinatario, asunto, cuerpo_html, adjuntos=adjuntos)
+    else:
+        _enviar(destinatario, asunto, cuerpo_html)
 
 
 def enviar_noticia_vuelo(*, correo: str, codigo: str, ruta: str, salida: str, precio: int) -> None:
@@ -208,3 +219,63 @@ def enviar_noticia_vuelo(*, correo: str, codigo: str, ruta: str, salida: str, pr
     </div>
     """
     _enviar(correo, f"Nuevo vuelo {ruta} - AeroTiquetes", cuerpo)
+
+
+# ---------------------------------------------------------------------------
+# Check-in, reubicacion y reintegro (Sprint 3)
+# ---------------------------------------------------------------------------
+def _pesos(valor: int) -> str:
+    return "$" + f"{valor:,}".replace(",", ".") + " COP"
+
+
+def armar_pasabordo(*, nombre: str, codigo_pasabordo: str, codigo_reserva: str, vuelo: str, ruta: str, salida: str, silla: str) -> tuple[str, str]:
+    """Correo con el pasabordo en PDF adjunto (HU34/HU35). Devuelve (asunto, HTML)."""
+    cuerpo = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto;">
+      <h2 style="color:#0d1b4c;">Tu pasabordo esta listo</h2>
+      <p>Hola {_esc(nombre)}, hiciste el check-in del vuelo <b>{_esc(vuelo)}</b>. Adjuntamos tu pasabordo en PDF.</p>
+      <table style="border-collapse:collapse; font-size:15px;">
+        <tr><td style="padding:3px 10px 3px 0;color:#666">Ruta</td><td><b>{_esc(ruta)}</b></td></tr>
+        <tr><td style="padding:3px 10px 3px 0;color:#666">Salida (hora de Colombia)</td><td><b>{_esc(salida)}</b></td></tr>
+        <tr><td style="padding:3px 10px 3px 0;color:#666">Silla</td><td><b>{_esc(silla)}</b></td></tr>
+        <tr><td style="padding:3px 10px 3px 0;color:#666">Codigo de reserva</td><td><b>{_esc(codigo_reserva)}</b></td></tr>
+        <tr><td style="padding:3px 10px 3px 0;color:#666">Pasabordo</td><td><b>{_esc(codigo_pasabordo)}</b></td></tr>
+      </table>
+      <p style="font-size:12px; color:#666;">Presentate en el aeropuerto con tu documento. La silla ya no se puede cambiar.</p>
+    </div>
+    """
+    return f"Tu pasabordo {vuelo} - AeroTiquetes", cuerpo
+
+
+def armar_reubicacion(
+    *, nombre: str, codigo_reserva: str, vuelo_anterior: str, vuelo_nuevo: str, ruta: str, salida: str, silla: str
+) -> tuple[str, str]:
+    """Aviso de que el vuelo se cancelo y el pasajero fue reubicado (HU27)."""
+    cuerpo = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto;">
+      <h2 style="color:#0d1b4c;">Te reubicamos en otro vuelo</h2>
+      <p>Hola {_esc(nombre)}, el vuelo <b>{_esc(vuelo_anterior)}</b> fue cancelado. Te pasamos al vuelo
+      <b>{_esc(vuelo_nuevo)}</b> sin costo adicional.</p>
+      <table style="border-collapse:collapse; font-size:15px;">
+        <tr><td style="padding:3px 10px 3px 0;color:#666">Ruta</td><td><b>{_esc(ruta)}</b></td></tr>
+        <tr><td style="padding:3px 10px 3px 0;color:#666">Salida (hora de Colombia)</td><td><b>{_esc(salida)}</b></td></tr>
+        <tr><td style="padding:3px 10px 3px 0;color:#666">Silla</td><td><b>{_esc(silla)}</b></td></tr>
+        <tr><td style="padding:3px 10px 3px 0;color:#666">Codigo de reserva</td><td><b>{_esc(codigo_reserva)}</b></td></tr>
+      </table>
+      <p style="font-size:12px; color:#666;">Conservas tu codigo de reserva. Si ya habias hecho el check-in, tu pasabordo anterior quedo
+      anulado: haz el check-in de nuevo cuando abra (24 h antes de la salida).</p>
+    </div>
+    """
+    return f"Te reubicamos en el vuelo {vuelo_nuevo} - AeroTiquetes", cuerpo
+
+
+def armar_reintegro_vuelo(*, nombre: str, codigo_reserva: str, vuelo: str, ruta: str, monto: int) -> tuple[str, str]:
+    """Aviso de reintegro por vuelo cancelado (HU28)."""
+    cuerpo = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto;">
+      <h2 style="color:#0d1b4c;">Reintegro por vuelo cancelado</h2>
+      <p>Hola {_esc(nombre)}, el vuelo <b>{_esc(vuelo)}</b> ({_esc(ruta)}) fue cancelado.</p>
+      <p>Devolvimos <b>{_pesos(monto)}</b> a tu billetera de AeroTiquetes por el tiquete con codigo de reserva <b>{_esc(codigo_reserva)}</b>.</p>
+    </div>
+    """
+    return f"Reintegro por el vuelo {vuelo} - AeroTiquetes", cuerpo

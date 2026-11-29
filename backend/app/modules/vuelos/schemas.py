@@ -85,6 +85,10 @@ class CiudadVuelo(BaseModel):
 # ---------------------------------------------------------------------------
 # Vuelos
 # ---------------------------------------------------------------------------
+class PromocionVuelo(BaseModel):
+    porcentaje: int = Field(description="Descuento entero de 1 a 100.")
+
+
 class VueloOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -100,18 +104,27 @@ class VueloOut(BaseModel):
     costo: int = Field(description="Por persona, en COP. Clase economica (D3).")
     costo_primera: int = Field(description="Por persona, en COP. Clase primera. Si no se indica, igual que economica.")
     precio_efectivo: int | None = Field(
-        None, description="Tarifa cobrada por persona segun la clase pedida en la busqueda."
+        None, description="Tarifa cobrada por persona segun la clase pedida en la busqueda, con la promocion vigente."
     )
     cupos_economica: int
     cupos_primera: int
     fecha_programacion: datetime
     tiquetes_vendidos: int = Field(0, description="Tiquetes activos (reservados o comprados).")
+    # Promocion (Sprint 3, HU25 / D6): descuento activo y precios ya con el descuento. `costo` y
+    # `costo_primera` siguen siendo la tarifa base; lo que se cobra es el precio efectivo.
+    promocion: PromocionVuelo | None = Field(None, description="Descuento activo (hasta la salida); null si no hay.")
+    costo_efectivo: int | None = Field(None, description="Tarifa economica con el descuento (igual a `costo` sin promocion).")
+    costo_primera_efectivo: int | None = Field(None, description="Tarifa de primera con el descuento.")
 
     @model_validator(mode="after")
     def _precio_por_defecto(self):
         # Los detalles y otras respuestas que no piden clase muestran la tarifa economica.
+        if self.costo_efectivo is None:
+            self.costo_efectivo = self.costo
+        if self.costo_primera_efectivo is None:
+            self.costo_primera_efectivo = self.costo_primera
         if self.precio_efectivo is None:
-            self.precio_efectivo = self.costo
+            self.precio_efectivo = self.costo_efectivo
         return self
 
 
@@ -130,7 +143,7 @@ class PaginaVuelos(BaseModel):
         for vuelo in vuelos:
             item = VueloOut.model_validate(vuelo)
             if clase == ClaseVuelo.PRIMERA:
-                item = item.model_copy(update={"precio_efectivo": vuelo.costo_primera})
+                item = item.model_copy(update={"precio_efectivo": vuelo.costo_primera_efectivo})
             items.append(item)
         return cls(total=total, pagina=pagina, tamano=tamano, items=items)
 
@@ -163,6 +176,9 @@ def vuelo_con_tiquetes_vendidos(vuelo: Vuelo, tiquetes_vendidos: int = 0) -> Vue
         cupos_primera=vuelo.cupos_primera,
         fecha_programacion=vuelo.fecha_programacion,
         tiquetes_vendidos=tiquetes_vendidos,
+        promocion=vuelo.promocion,
+        costo_efectivo=vuelo.costo_efectivo,
+        costo_primera_efectivo=vuelo.costo_primera_efectivo,
     )
 
 
@@ -211,12 +227,29 @@ class VueloEditar(BaseModel):
 
 
 class VueloCancelar(BaseModel):
-    """Cuerpo de `PATCH /admin/vuelos/{id}/cancelar` (HU13).
+    """Cuerpo de `PATCH /admin/vuelos/{id}/cancelar` (HU13, HU26).
 
-    `motivo` es opcional cuando no hay tiquetes vendidos, pero obligatorio cuando el vuelo ya tiene
-    reservas o compras activas. Solo se acepta uno de los codigos de `MotivoCancelacion`.
+    * `causa`: codigo de una causa prefijada (`MotivoCancelacion`); obligatorio si el vuelo tiene tiquetes
+      vendidos o reservados.
+    * `motivo`: detalle libre opcional (maximo 300). Por compatibilidad con el Sprint 2, si no se envia `causa`
+      y `motivo` es el codigo de una causa prefijada, se toma como la causa.
     """
 
-    motivo: MotivoCancelacion | None = Field(
-        None, description="Codigo de la causa prefijada; obligatorio si hay tiquetes vendidos."
-    )
+    causa: MotivoCancelacion | None = Field(None, description="Codigo de la causa prefijada.")
+    motivo: str | None = Field(None, max_length=300, description="Detalle libre opcional.")
+
+
+class PromocionIn(BaseModel):
+    """Cuerpo de `POST /admin/vuelos/{id}/promocion` (HU25)."""
+
+    porcentaje: int = Field(ge=1, le=100, description="Descuento entero de 1 a 100 sobre la tarifa vigente.")
+
+
+class PromocionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    id_vuelo: int
+    porcentaje: int
+    activa: bool
+    creada_en: datetime

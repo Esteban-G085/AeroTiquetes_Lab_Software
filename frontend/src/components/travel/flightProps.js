@@ -1,3 +1,5 @@
+import { precioEfectivo, tienePromocion } from '@/utils/precio'
+
 /**
  * Adaptador: vuelo de la API (snake_case) → props de <FlightCard>.
  * Un solo lugar conoce los nombres de campo del vuelo; si B2 los cambia, se ajusta aquí.
@@ -21,7 +23,8 @@ export function toFlightProps(v) {
     llegadaZona: v.llegada_zona,
     duracionMin: v.duracion_min,
     escalas: 0, // el sistema solo maneja vuelos directos (SRS RF06)
-    precio: v.precio,
+    precio: precioEfectivo(v),
+    precioOriginal: tienePromocion(v) ? Number(v.precio) : undefined,
     moneda: v.moneda ?? 'COP',
   }
 }

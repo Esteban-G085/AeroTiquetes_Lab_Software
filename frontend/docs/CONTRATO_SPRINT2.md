@@ -3,6 +3,7 @@
 > **Nota tras la integración:** este documento es lo que el front **esperaba**. Lo que el backend **implementó** está en
 > [`CONTRATO_COMPRAS.md`](./CONTRATO_COMPRAS.md) (B1) y [`CONTRATO_ADMIN_VUELOS_NOTICIAS.md`](./CONTRATO_ADMIN_VUELOS_NOTICIAS.md) (noticias y administración de vuelos).
 > Las diferencias las absorben `features/compra/api.js`, `features/financiero/api.js` y `features/vuelos/api.js`.
+> **Actualizado por `CONTRATO_SPRINT3.md`** (§7 lista qué cambió): `PATCH /admin/vuelos/{id}/cancelar` ahora devuelve `{ vuelo, afectados }`, usa `causa` y ya no reintegra solo; los tiquetes traen `numero_silla`, `checkin_en`, `pasabordo`…; y el vuelo trae `precio_efectivo`. Lo demás de este documento sigue vigente.
 
 **Para quién:** B1 (compra, reserva, billetera, tarjetas) y B2 (vuelos de administrador y noticias).
 **Qué es:** lo que el frontend ya envía y espera, endpoint por endpoint, con los nombres de campo exactos. El front está construido contra **esta** forma y

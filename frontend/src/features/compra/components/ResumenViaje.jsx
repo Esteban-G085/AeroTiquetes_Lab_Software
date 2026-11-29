@@ -1,5 +1,6 @@
 import { Icon } from '@/components/ui'
 import { formatDateTime, formatPrice } from '@/utils/format'
+import { precioBase, tienePromocion } from '@/utils/precio'
 import { claseLabel, precioParaClase } from '../rules'
 
 /** Una línea del resumen: tramo, ruta y salida (hora local del aeropuerto). */
@@ -36,7 +37,12 @@ export default function ResumenViaje({ tramos, viajeros, clase, children }) {
         <div><dt>Viajeros</dt><dd>{viajeros}</dd></div>
         {tramos.map((t) => (
           <div key={t.vuelo.id}>
-            <dt>{t.tramo === 'vuelta' ? 'Vuelta' : 'Ida'} · {formatPrice(precioParaClase(t.vuelo, clase), t.vuelo.moneda)} × {viajeros}</dt>
+            <dt>
+              {t.tramo === 'vuelta' ? 'Vuelta' : 'Ida'} · {formatPrice(precioParaClase(t.vuelo, clase), t.vuelo.moneda)} × {viajeros}
+              {tienePromocion(t.vuelo, clase) && (
+                <span className="co-resumen__promo"> (con promoción, antes {formatPrice(precioBase(t.vuelo, clase), t.vuelo.moneda)})</span>
+              )}
+            </dt>
             <dd>{formatPrice(precioParaClase(t.vuelo, clase) * viajeros, t.vuelo.moneda)}</dd>
           </div>
         ))}

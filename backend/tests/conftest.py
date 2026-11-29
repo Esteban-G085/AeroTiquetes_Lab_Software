@@ -63,14 +63,24 @@ def correos():
     enviados: list[dict] = []
     original = email_module._enviar
 
-    def _capturar(destinatario: str, asunto: str, cuerpo_html: str) -> None:
-        enviados.append({"destinatario": destinatario, "asunto": asunto, "cuerpo": cuerpo_html})
+    def _capturar(destinatario: str, asunto: str, cuerpo_html: str, adjuntos=None) -> None:
+        enviados.append(
+            {"destinatario": destinatario, "asunto": asunto, "cuerpo": cuerpo_html, "adjuntos": adjuntos or []}
+        )
 
     email_module._enviar = _capturar
     try:
         yield enviados
     finally:
         email_module._enviar = original
+
+
+@pytest.fixture(autouse=True)
+def carpeta_pasabordos(tmp_path, monkeypatch):
+    """La copia en disco del pasabordo va a una carpeta temporal, no a `backend/storage`."""
+    from app.modules.tiquetes import service as tiquetes_service
+
+    monkeypatch.setattr(tiquetes_service, "CARPETA_PASABORDOS", tmp_path / "pasabordos")
 
 
 @pytest.fixture()

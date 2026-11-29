@@ -19,6 +19,7 @@ CAMPOS_VUELO = {
     "id", "codigo", "tipo", "estado", "origen", "destino", "salida_utc", "llegada_utc",
     "duracion_min", "costo", "costo_primera", "precio_efectivo", "cupos_economica", "cupos_primera",
     "fecha_programacion", "tiquetes_vendidos",
+    "promocion", "costo_efectivo", "costo_primera_efectivo",  # Sprint 3 (HU25)
 }
 CAMPOS_CIUDAD = {"codigo", "nombre", "pais", "zona_horaria", "es_capital_departamento", "grupo_internacional"}
 FUTUROS = 19  # de los 20 vuelos sembrados, AT-0011 ya sucedio

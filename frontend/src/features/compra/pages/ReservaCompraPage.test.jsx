@@ -44,7 +44,13 @@ describe('ReservaCompraPage (HU6 / HU7)', () => {
     expect(screen.getByRole('button', { name: 'Agregar al carrito' })).toBeEnabled()
   })
 
-  it('pide los 9 datos obligatorios del viajero y no agrega al carrito si faltan', async () => {
+  it('HU25: con promoción activa el resumen usa el precio efectivo y muestra el precio anterior', async () => {
+    await open({ ...VUELO_EJEMPLO, precio: 250000, precio_efectivo: 200000, promocion: { porcentaje: 20 } })
+    expect(screen.getByText(/con promoción, antes/)).toBeInTheDocument()
+    expect(screen.getAllByText(/200\.000/).length).toBeGreaterThan(0)
+  })
+
+  it('pide los 9 datos obligatorios del viajero y no avanza si faltan', async () => {
     await open()
     await userEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }))
     expect(await screen.findAllByText('Este campo es obligatorio.')).not.toHaveLength(0)

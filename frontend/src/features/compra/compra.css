@@ -109,3 +109,5 @@
 .co-detail > div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: .75rem; }
 .co-detail dt { color: var(--at-muted); font-weight: 500; font-size: var(--at-text-sm); }
 .co-detail dd { margin: 0; font-weight: 600; }
+
+.co-resumen__promo { color: var(--at-success-ink); font-weight: 500; }

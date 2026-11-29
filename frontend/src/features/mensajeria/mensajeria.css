@@ -1,0 +1,14 @@
+/* Estilos propios de Mensajería. Prefijo me- (ver features/README.md). */
+
+.me-page { max-width: 52rem; margin-inline: auto; }
+.me-section { margin: 0 0 1rem; font-size: 1.25rem; }
+.me-form { display: grid; gap: .25rem; }
+.me-form__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
+.me-counter { display: flex; justify-content: space-between; gap: 1rem; margin-top: .25rem; color: var(--at-muted); font-size: var(--at-text-xs); }
+.me-card { display: grid; gap: .75rem; }
+.me-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.me-card__title { margin: 0; font-size: 1.1rem; }
+.me-card__meta { margin: 0; color: var(--at-muted); font-size: var(--at-text-sm); }
+.me-card__body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.me-card__reply { display: grid; gap: .35rem; padding: .85rem 1rem; border-left: 3px solid var(--at-blue-600); background: var(--at-blue-50); border-radius: 0 var(--at-radius-sm) var(--at-radius-sm) 0; }
+.me-reply { display: grid; gap: .25rem; }

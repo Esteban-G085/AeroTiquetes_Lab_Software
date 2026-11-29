@@ -303,3 +303,5 @@
 .at-filters__btn:hover { border-color: var(--at-blue-600); }
 .at-filters__btn.is-active { background: var(--at-blue-600); border-color: var(--at-blue-600); color: #fff; }
 
+
+.at-flight__old { display: block; color: var(--at-muted); font-size: var(--at-text-sm); }

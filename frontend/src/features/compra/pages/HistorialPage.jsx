@@ -111,7 +111,7 @@ export default function HistorialPage() {
           <div className="d-grid gap-3">
             {visibles.map((it) => (
               <HistorialCard key={`${kind}-${it.id}`} kind={kind} item={it} now={now}
-                onDetalle={(item, tiquete) => setDetalle({ item, tiquete })}
+                onDetalle={(item, tiquete) => setDetalle({ item, tiquete, esCompra: kind === 'compra' })}
                 onCancelar={(item) => setAccion({ tipo: 'cancelar', kind, item })}
                 onPagar={(item) => setAccion({ tipo: 'pagar', kind, item })} />
             ))}
@@ -119,7 +119,7 @@ export default function HistorialPage() {
         )}
       </div>
 
-      <TiqueteDetalleModal item={detalle?.item} tiquete={detalle?.tiquete} onClose={() => setDetalle(null)} />
+      <TiqueteDetalleModal item={detalle?.item} tiquete={detalle?.tiquete} esCompra={detalle?.esCompra} onClose={() => setDetalle(null)} />
 
       <ConfirmDialog open={Boolean(accion)} title={textoAccion?.title} message={textoAccion?.msg} confirmLabel={textoAccion?.label}
         cancelLabel={textoAccion?.back} danger={textoAccion?.danger} loading={working}

@@ -9,7 +9,7 @@ vi.mock('../api')
 const H = 3_600_000
 const en = (horas) => new Date(Date.now() + horas * H).toISOString()
 const viajero = { nombres: 'Ana María', apellidos: 'Gómez', documento: 'A12345' }
-const tiquete = (id, codigo, extra = {}) => ({ id, codigo_reserva: codigo, viajero, ...extra })
+const tiquete = (id, codigo, extra = {}) => ({ id, codigo_reserva: codigo, numero_silla: 34, checkin_en: null, viajero, ...extra })
 const compra = (id, extra = {}) => ({ id, vuelo: { ...VUELO_EJEMPLO, salida: en(30), llegada: en(31) }, clase: 'economica', estado: 'confirmada', total: 250000, tiquetes: [tiquete(1, 'AB12CD')], ...extra })
 const reserva = (id, extra = {}) => ({
   id, vuelo: { ...VUELO_EJEMPLO, salida: en(72), llegada: en(73) }, clase: 'economica', estado: 'activa', expira_en: en(5),
@@ -39,11 +39,25 @@ describe('HistorialPage (HU9)', () => {
     expect(screen.queryByText('AB12CD')).not.toBeInTheDocument()
   })
 
-  it('una compra activa ofrece cancelar y ver el detalle; el check-in y las sillas son de la Iteración 3', async () => {
+  it('una compra activa muestra la silla y ofrece check-in, detalle y cancelar', async () => {
     await open({ compras: [compra(1)], reservas: [] })
-    expect(await screen.findByRole('button', { name: 'Cancelar compra' })).toBeInTheDocument()
+    expect(await screen.findByText('Silla 34')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Check-in de Ana María, código AB12CD/ })).toHaveAttribute('href', '/tiquetes/1/check-in')
     expect(screen.getByRole('button', { name: 'Ver detalle del tiquete AB12CD' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /Check-in|silla/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancelar compra' })).toBeInTheDocument()
+  })
+
+  it('D12: con el check-in hecho ya no se puede cancelar la compra y se explica por qué', async () => {
+    await open({ compras: [compra(1, { tiquetes: [tiquete(1, 'AB12CD', { checkin_en: en(-1) })] })], reservas: [] })
+    expect(await screen.findByText('Check-in hecho')).toBeInTheDocument()
+    expect(screen.getByText(/Con el check-in hecho ya no se puede cancelar/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancelar compra' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Check-in de/ })).not.toBeInTheDocument()
+  })
+
+  it('un tiquete de un vuelo cancelado muestra que la decisión está pendiente', async () => {
+    await open({ compras: [compra(1, { tiquetes: [tiquete(1, 'AB12CD', { decision_cancelacion: 'pendiente' })] })], reservas: [] })
+    expect(await screen.findByText('Vuelo cancelado · decisión pendiente')).toBeInTheDocument()
   })
 
   it('RF15: cancelar la compra pide confirmación y reintegra a la billetera', async () => {
@@ -78,12 +92,15 @@ describe('HistorialPage (HU9)', () => {
     expect(screen.queryByRole('button', { name: 'Cancelar reserva' })).not.toBeInTheDocument()
   })
 
-  it('"Ver detalle" abre los datos del tiquete', async () => {
-    await open({ compras: [compra(1)], reservas: [] })
+  it('«Ver detalle» abre los datos del tiquete con silla, check-in y pasabordo, y enlaza a la ficha completa', async () => {
+    await open({ compras: [compra(1, { tiquetes: [tiquete(1, 'AB12CD', { checkin_en: en(-1), pasabordo: { codigo: 'PB1', anulado_en: null } })] })], reservas: [] })
     await userEvent.click(await screen.findByRole('button', { name: 'Ver detalle del tiquete AB12CD' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText('Detalle del tiquete')).toBeInTheDocument()
     expect(within(dialog).getByText('A12345')).toBeInTheDocument()
+    expect(within(dialog).getByText('Hecho')).toBeInTheDocument()
+    expect(within(dialog).getByText('Vigente')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Abrir tiquete' })).toHaveAttribute('href', '/tiquetes/1')
   })
 
   it('sin compras explica y ofrece buscar vuelos', async () => {

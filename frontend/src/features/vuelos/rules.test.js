@@ -1,6 +1,6 @@
 import {
-  evaluarCancelacion, evaluarEdicion, payloadEditarVuelo, payloadVuelo, partesEnZona,
-  validarMotivo, validarVuelo, valoresDesdeVuelo,
+  CAUSAS_CANCELACION, decisionDe, estaPendiente, evaluarCancelacion, evaluarEdicion, evaluarPromocion, partesEnZona, payloadEditarVuelo, payloadVuelo,
+  personaDe, precioConDescuento, puedeReintegrar, validarCancelacion, validarPorcentaje, validarVuelo, valoresDesdeVuelo,
 } from './rules'
 
 const H = 3_600_000
@@ -101,20 +101,66 @@ describe('evaluarEdicion (HU20: no sucedido, sin tiquetes vendidos, no realizado
 
 describe('evaluarCancelacion (HU21)', () => {
   it('sin tiquetes vendidos se cancela sin motivo obligatorio', () => {
-    expect(evaluarCancelacion(vuelo())).toEqual({ puede: true, requiereMotivo: false, motivo: null })
+    expect(evaluarCancelacion(vuelo())).toEqual({ puede: true, requiereCausa: false, motivo: null })
   })
   it('con tiquetes vendidos exige registrar una causa de fuerza mayor', () => {
-    expect(evaluarCancelacion(vuelo({ tiquetes_vendidos: 2 }))).toMatchObject({ puede: true, requiereMotivo: true })
+    expect(evaluarCancelacion(vuelo({ tiquetes_vendidos: 2 }))).toMatchObject({ puede: true, requiereCausa: true })
   })
   it('un vuelo realizado, sucedido, cancelado o con salida_utc pasada no se cancela', () => {
     for (const estado of ['realizado', 'sucedido', 'cancelado']) expect(evaluarCancelacion(vuelo({ estado })).puede).toBe(false)
     expect(evaluarCancelacion(vuelo({ salida_utc: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
   })
-  it('valida la causa prefijada: obligatoria solo cuando hay tiquetes vendidos', () => {
-    expect(validarMotivo('', false)).toBeNull()
-    expect(validarMotivo('', true)).toMatch(/Selecciona la causa/)
-    expect(validarMotivo('texto libre', true)).toBe('Selecciona una causa válida.')
-    expect(validarMotivo('clima', true)).toBeNull()
-    expect(validarMotivo('emergencia_medica', false)).toBeNull()
+})
+
+describe('cancelación con causa prefijada (HU26)', () => {
+  it('hay 6 causas y la causa es obligatoria solo cuando hay tiquetes vendidos', () => {
+    expect(CAUSAS_CANCELACION).toHaveLength(6)
+    expect(validarCancelacion({ causa: '', detalle: '' }, false)).toEqual({})
+    expect(validarCancelacion({ causa: '', detalle: '' }, true).causa).toMatch(/Selecciona la causa/)
+    expect(validarCancelacion({ causa: CAUSAS_CANCELACION[0].value, detalle: '' }, true)).toEqual({})
+  })
+  it('rechaza una causa que no está en la lista y un detalle demasiado largo', () => {
+    expect(validarCancelacion({ causa: 'inventada', detalle: '' }, true).causa).toMatch(/válida/)
+    expect(validarCancelacion({ causa: '', detalle: 'x'.repeat(301) }, false).detalle).toMatch(/Máximo 300/)
+  })
+})
+
+describe('promoción (HU25)', () => {
+  it('el descuento es un entero entre 1 y 100', () => {
+    expect(validarPorcentaje('')).toMatch(/obligatorio/)
+    expect(validarPorcentaje('0')).toMatch(/entre 1 y 100/)
+    expect(validarPorcentaje('101')).toMatch(/entre 1 y 100/)
+    expect(validarPorcentaje('12.5')).toMatch(/entero/)
+    expect(validarPorcentaje('abc')).toMatch(/entero/)
+    expect(validarPorcentaje('1')).toBeNull()
+    expect(validarPorcentaje('100')).toBeNull()
+  })
+  it('la vista previa aplica el porcentaje a la tarifa', () => {
+    expect(precioConDescuento(200000, 25)).toBe(150000)
+    expect(precioConDescuento(250000, 100)).toBe(0)
+  })
+  it('solo se aplica a vuelos programados que no han salido', () => {
+    expect(evaluarPromocion(vuelo()).puede).toBe(true)
+    for (const estado of ['cancelado', 'sucedido', 'realizado']) expect(evaluarPromocion(vuelo({ estado })).puede).toBe(false)
+    expect(evaluarPromocion(vuelo({ salida_utc: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
+  })
+})
+
+describe('decisión por pasajero (HU27, HU28, D7)', () => {
+  it('un afectado sin decisión se considera pendiente', () => {
+    expect(estaPendiente({})).toBe(true)
+    expect(estaPendiente({ decision_cancelacion: 'pendiente' })).toBe(true)
+    expect(estaPendiente({ decision_cancelacion: 'reubicado' })).toBe(false)
+    expect(decisionDe({ decision_cancelacion: 'reintegrado' }).label).toBe('Reintegrado')
+  })
+  it('solo se reintegra un tiquete comprado y pendiente: una sola vez, nunca una reserva', () => {
+    expect(puedeReintegrar({ estado: 'comprado', decision_cancelacion: 'pendiente' })).toBe(true)
+    expect(puedeReintegrar({ estado: 'comprado', decision_cancelacion: 'reintegrado' })).toBe(false)
+    expect(puedeReintegrar({ estado: 'reservado', decision_cancelacion: 'pendiente' })).toBe(false)
+  })
+  it('la persona del afectado viene como viajero o pasajero', () => {
+    expect(personaDe({ viajero: { nombres: 'Ana' } }).nombres).toBe('Ana')
+    expect(personaDe({ pasajero: { nombres: 'Luis' } }).nombres).toBe('Luis')
+    expect(personaDe({})).toEqual({})
   })
 })

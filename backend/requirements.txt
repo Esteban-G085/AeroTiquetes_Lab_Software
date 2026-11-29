@@ -17,6 +17,9 @@ alembic==1.14.0
 python-jose[cryptography]==3.3.0
 bcrypt==4.2.1
 
+# --- Pasabordo en PDF con codigo QR (Sprint 3) ---
+reportlab>=4.2,<6
+
 # --- Zona horaria (zoneinfo necesita esto en Windows, seccion 5.3 del plan) ---
 tzdata==2024.2
 

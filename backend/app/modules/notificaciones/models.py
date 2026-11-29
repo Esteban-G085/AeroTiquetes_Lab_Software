@@ -30,3 +30,6 @@ class NotificacionPendiente(Base):
         FechaUTC, nullable=False, server_default=func.now(), index=True
     )
     ultimo_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Pasabordo (Sprint 3): si no es NULL, el correo lleva el PDF de ese pasabordo como adjunto. Se genera
+    # al enviar (no se guarda el binario en la bandeja), asi un reintento siempre manda el PDF actual.
+    id_pasabordo: Mapped[int | None] = mapped_column(Integer, nullable=True)

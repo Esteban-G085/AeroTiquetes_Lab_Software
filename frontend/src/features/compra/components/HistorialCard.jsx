@@ -1,6 +1,7 @@
+import { Link } from 'react-router-dom'
 import { Badge, Button } from '@/components/ui'
 import { formatPrice, formatRemaining } from '@/utils/format'
-import { ESTADOS_COMPRA, ESTADOS_RESERVA, claseLabel, msRestantesReserva, puedeCancelarCompra, precioParaClase } from '../rules'
+import { ESTADOS_COMPRA, ESTADOS_RESERVA, claseLabel, msRestantesReserva, puedeCancelarCompra, precioParaClase, sillaDe } from '../rules'
 import { TramoLinea } from './ResumenViaje'
 
 /**
@@ -15,7 +16,9 @@ export default function HistorialCard({ kind, item, now, onCancelar, onPagar, on
   const estadoKey = !esCompra && item.estado === 'activa' && restante <= 0 ? 'vencida' : item.estado
   const estado = (esCompra ? ESTADOS_COMPRA : ESTADOS_RESERVA)[estadoKey] ?? { tone: 'neutral', label: item.estado }
   const activa = esCompra ? item.estado === 'confirmada' : estadoKey === 'activa'
-  const cancelable = esCompra ? (item.puede_cancelar ?? puedeCancelarCompra(item.vuelo.salida, now)) : restante > 0
+  // D12: una vez hecho el check-in el cliente ya no puede cancelar la compra (solo el administrador cancela el vuelo)
+  const conCheckin = esCompra && item.tiquetes.some((t) => t.checkin_en)
+  const cancelable = esCompra ? !conCheckin && (item.puede_cancelar ?? puedeCancelarCompra(item.vuelo.salida, now)) : restante > 0
 
   return (
     <article className="co-hist at-card" aria-label={`${esCompra ? 'Compra' : 'Reserva'} ${item.vuelo.codigo}`}>
@@ -35,8 +38,13 @@ export default function HistorialCard({ kind, item, now, onCancelar, onPagar, on
           <li key={t.id} className="co-hist__ticket">
             <span className="co-hist__who">{t.viajero.nombres} {t.viajero.apellidos}</span>
             <span className="at-mono co-hist__code">{t.codigo_reserva}</span>
-            {t.silla ? <span className="co-hist__seat">Silla {t.silla}</span> : null}
+            {sillaDe(t) ? <span className="co-hist__seat">Silla {sillaDe(t)}</span> : null}
             <span className="co-hist__tools">
+              {t.decision_cancelacion === 'pendiente' && <Badge tone="warning">Vuelo cancelado · decisión pendiente</Badge>}
+              {esCompra && activa && t.checkin_en && <Badge tone="success">Check-in hecho</Badge>}
+              {esCompra && activa && !t.checkin_en && (
+                <Link to={`/tiquetes/${t.id}/check-in`} className="btn btn-outline-primary btn-sm" aria-label={`Check-in de ${t.viajero.nombres}, código ${t.codigo_reserva}`}>Check-in</Link>
+              )}
               <Button variant="ghost" size="sm" aria-label={`Ver detalle del tiquete ${t.codigo_reserva}`} onClick={() => onDetalle(item, t)}>Ver detalle</Button>
             </span>
           </li>
@@ -48,7 +56,7 @@ export default function HistorialCard({ kind, item, now, onCancelar, onPagar, on
           {!esCompra && <Button size="sm" onClick={() => onPagar(item)}>Pagar reserva</Button>}
           {cancelable
             ? <Button variant="danger" size="sm" onClick={() => onCancelar(item)}>{esCompra ? 'Cancelar compra' : 'Cancelar reserva'}</Button>
-            : esCompra && <span className="co-hist__note">Ya no se puede cancelar: el límite es 1 hora antes de la salida.</span>}
+            : esCompra && <span className="co-hist__note">{conCheckin ? 'Con el check-in hecho ya no se puede cancelar la compra.' : 'Ya no se puede cancelar: el límite es 1 hora antes de la salida.'}</span>}
         </footer>
       )}
     </article>

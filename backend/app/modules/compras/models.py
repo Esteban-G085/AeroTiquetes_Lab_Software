@@ -13,10 +13,14 @@ Decisiones (ver CAMBIOS_SPRINT2.md):
 * No hay tabla de carrito: el carrito vive en el front y llega completo en `POST /compras` (R21-R22).
 * Una reserva que se paga se convierte en compra: la reserva queda `comprada` y sus tiquetes pasan
   a `comprado` con el mismo codigo de reserva.
-* `tiquete.numero_silla` guarda la silla asignada al azar (nacional 1-25 primera / 26-150 economica;
-  internacional 1-50 / 51-250). La tabla `silla` y el cambio de silla son de la Iteracion 3; al
-  cancelar o vencer se pone en NULL, y `UNIQUE (id_vuelo, numero_silla)` garantiza que dos tiquetes
-  nunca comparten silla.
+* `tiquete.numero_silla` guarda la silla (ej. "12A"): al reservar o comprar se asigna una libre al azar
+  (D1, Sprint 3); despues el cliente puede cambiarla UNA vez antes del check-in (`cambios_silla`).
+  Al cancelar o vencer se pone en NULL, y `UNIQUE (id_vuelo, numero_silla)` garantiza que dos
+  tiquetes nunca comparten silla. La tabla `asiento` es la fuente de verdad del mapa.
+* Sprint 3: el check-in NO es un estado nuevo (D2): se sabe por `checkin_en`. Una vez hecho, la silla es
+  inmutable (D3). Al cancelarse un vuelo, sus tiquetes quedan con `decision_cancelacion = pendiente` y
+  `id_vuelo_cancelado` (D7); el administrador los reubica (el tiquete pasa al vuelo nuevo conservando codigo,
+  clase y precio) o los reintegra. `pasabordo` guarda cada pasabordo generado; al reubicar o cancelar se anula.
 * `tiquete.documento` repite el documento del viajero para poder garantizar en la base de datos
   que una persona no esta dos veces (activa) en el mismo vuelo (R20), venga de quien venga la compra.
 * `codigo_reserva` es unico por viajero dentro de una operacion; en un trayecto completo la ida y el
@@ -74,6 +78,14 @@ class EstadoCompra(str, enum.Enum):
     PAGADA = "pagada"
     PARCIALMENTE_CANCELADA = "parcialmente_cancelada"
     CANCELADA = "cancelada"
+
+
+class DecisionCancelacion(str, enum.Enum):
+    """Que se decidio con un tiquete de un vuelo cancelado (HU26-HU28, D7)."""
+
+    PENDIENTE = "pendiente"
+    REUBICADO = "reubicado"
+    REINTEGRADO = "reintegrado"
 
 
 ESTADOS_ACTIVOS = (EstadoTiquete.RESERVADO, EstadoTiquete.COMPRADO)
@@ -162,7 +174,52 @@ class Tiquete(Base):
     creado_en: Mapped[datetime] = mapped_column(FechaUTC, nullable=False, server_default=func.now())
     cancelado_en: Mapped[datetime | None] = mapped_column(FechaUTC, nullable=True)
 
+    # Sprint 3 (HU34-HU38, D2-D4, D7)
+    checkin_en: Mapped[datetime | None] = mapped_column(FechaUTC, nullable=True)
+    cambios_silla: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    decision_cancelacion: Mapped[DecisionCancelacion | None] = mapped_column(
+        Enum(DecisionCancelacion, name="decision_cancelacion"), nullable=True
+    )
+    # Vuelo cancelado del que viene el tiquete (sigue apuntando a el despues de reubicarlo).
+    id_vuelo_cancelado: Mapped[int | None] = mapped_column(
+        ForeignKey("vuelo.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
     reserva: Mapped[Reserva | None] = relationship(back_populates="tiquetes")
     compra: Mapped[Compra | None] = relationship(back_populates="tiquetes")
     viajero: Mapped[Viajero] = relationship(lazy="joined")
-    vuelo: Mapped[Vuelo] = relationship(lazy="joined")
+    vuelo: Mapped[Vuelo] = relationship(lazy="joined", foreign_keys=[id_vuelo])
+    pasabordos: Mapped[list["Pasabordo"]] = relationship(
+        lazy="selectin", order_by="Pasabordo.id", passive_deletes=True
+    )
+
+    @property
+    def pasabordo(self) -> "Pasabordo | None":
+        """El pasabordo mas reciente (vigente, o el ultimo anulado); None si nunca hizo check-in."""
+        return self.pasabordos[-1] if self.pasabordos else None
+
+
+class Pasabordo(Base):
+    """Pasabordo de un tiquete (HU34/HU35). Se anula (`anulado_en`) al reubicar o cancelar (D10).
+
+    Solo puede haber UN pasabordo vigente por tiquete (indice unico parcial): un check-in repetido o
+    simultaneo no duplica el pasabordo. El PDF se genera a partir de estos datos (`tiquetes/pdf.py`).
+    """
+
+    __tablename__ = "pasabordo"
+    __table_args__ = (
+        Index(
+            "uq_pasabordo_tiquete_vigente",
+            "id_tiquete",
+            unique=True,
+            postgresql_where=text("anulado_en IS NULL"),
+            sqlite_where=text("anulado_en IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[str] = mapped_column(String(12), unique=True, nullable=False)  # ej. PB-8F3KQ2
+    id_tiquete: Mapped[int] = mapped_column(ForeignKey("tiquete.id", ondelete="CASCADE"), nullable=False, index=True)
+    generado_en: Mapped[datetime] = mapped_column(FechaUTC, nullable=False, server_default=func.now())
+    ruta_pdf: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    anulado_en: Mapped[datetime | None] = mapped_column(FechaUTC, nullable=True)

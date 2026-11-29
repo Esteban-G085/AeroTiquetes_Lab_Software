@@ -154,12 +154,12 @@ def test_editar_no_acepta_estado_en_el_cuerpo(client, adm):
 # ============================================================================ HU13: cancelar vuelo
 def test_cancelar_un_vuelo_sin_tiquetes_no_pide_motivo(client, adm):
     v = _programar(client, adm)
-    # Opcional no significa texto libre: cualquier causa enviada debe ser un código conocido.
+    # Opcional no significa cualquier cosa: la causa enviada debe ser un código conocido (`motivo` es detalle libre).
     assert client.patch(
-        f"/admin/vuelos/{v['id']}/cancelar", json={"motivo": "causa_inexistente"}, headers=adm
+        f"/admin/vuelos/{v['id']}/cancelar", json={"causa": "causa_inexistente"}, headers=adm
     ).status_code == 422
     resp = client.patch(f"/admin/vuelos/{v['id']}/cancelar", json={}, headers=adm)
-    assert resp.status_code == 200 and resp.json()["estado"] == "cancelado"
+    assert resp.status_code == 200 and resp.json()["vuelo"]["estado"] == "cancelado" and resp.json()["afectados"] == []
     assert client.patch(f"/admin/vuelos/{v['id']}/cancelar", headers=adm).status_code == 409  # sin cuerpo y ya cancelado
 
 
@@ -168,14 +168,15 @@ def test_cancelar_con_tiquetes_exige_causa_prefijada(client, db_session, adm, co
     vuelo = db_session.get(Vuelo, v["id"])
     assert client.post("/compras", json=_cuerpo(_item(vuelo)), headers=con_saldo).status_code == 201
 
-    for cuerpo in ({}, {"motivo": "texto libre"}, {"motivo": "   "}, {"motivo": "causa_inexistente"}):
+    for cuerpo in ({}, {"motivo": "texto libre"}, {"motivo": "   "}, {"causa": "causa_inexistente"}):
         r = client.patch(f"/admin/vuelos/{v['id']}/cancelar", json=cuerpo, headers=adm)
-        assert r.status_code == 422 and "motivo" in r.json()["error"]["fields"], cuerpo
+        assert r.status_code == 422 and "causa" in r.json()["error"]["fields"], cuerpo
     assert client.patch(f"/admin/vuelos/{v['id']}/cancelar", json={"motivo": "x" * 301}, headers=adm).status_code == 422
     assert db_session.get(Vuelo, v["id"]).estado == EstadoVuelo.PROGRAMADO
 
 
-def test_cancelar_reintegra_compras_cancela_reservas_y_devuelve_cupos(client, db_session, adm, con_saldo):
+def test_cancelar_deja_pendientes_a_los_afectados_sin_reintegro_automatico(client, db_session, adm, con_saldo):
+    """D7 (Sprint 3): cancelar ya no reintegra solo; devuelve la lista de afectados con decision `pendiente`."""
     v = _programar(client, adm)
     vuelo = db_session.get(Vuelo, v["id"])
     antes = _saldo(client, con_saldo)
@@ -184,20 +185,20 @@ def test_cancelar_reintegra_compras_cancela_reservas_y_devuelve_cupos(client, db
     assert reserva.status_code == 201, reserva.text
     assert _saldo(client, con_saldo) == antes - compra["total"]
 
-    resp = client.patch(
-        f"/admin/vuelos/{v['id']}/cancelar", json={"motivo": "clima"}, headers=adm
-    )
-    assert resp.status_code == 200 and resp.json()["estado"] == "cancelado"
+    resp = client.patch(f"/admin/vuelos/{v['id']}/cancelar", json={"causa": "clima", "motivo": "Tormenta"}, headers=adm)
+    assert resp.status_code == 200 and resp.json()["vuelo"]["estado"] == "cancelado"
+    afectados = resp.json()["afectados"]
+    assert len(afectados) == 3 and {a["decision_cancelacion"] for a in afectados} == {"pendiente"}
+    assert {a["estado"] for a in afectados} == {"comprado", "reservado"}
 
-    assert _saldo(client, con_saldo) == antes  # reintegro total de la compra
-    db_session.expire_all()
-    estados = {t.estado for t in db_session.scalars(select(Tiquete).where(Tiquete.id_vuelo == vuelo.id))}
-    assert estados == {EstadoTiquete.CANCELADO}
-    assert db_session.scalars(select(Reserva)).one().estado == EstadoReserva.CANCELADA
-    assert _cupos(db_session, vuelo) == (vuelo.cupos_primera, vuelo.cupos_economica)
-    # y el historial del cliente lo muestra cancelado
-    hist = client.get("/mi-historial", headers=con_saldo).json()
-    assert all(t["estado"] == "cancelado" for op in hist["items"] for t in op["tiquetes"])
+    assert _saldo(client, con_saldo) == antes - compra["total"]  # nadie recibe dinero hasta que el admin decida
+    # el modo antiguo (`motivo` = codigo de la causa) sigue funcionando
+    v2 = _programar(client, adm)
+    r2 = client.patch(f"/admin/vuelos/{v2['id']}/cancelar", json={"motivo": "clima"}, headers=adm)
+    assert r2.status_code == 200
+    # y los afectados se pueden volver a consultar
+    otra = client.get(f"/admin/vuelos/{v['id']}/afectados", headers=adm)
+    assert otra.status_code == 200 and [a["id"] for a in otra.json()] == [a["id"] for a in afectados]
 
 
 def test_un_vuelo_cancelado_ya_no_se_puede_comprar_ni_reservar(client, db_session, adm, con_saldo):
