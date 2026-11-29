@@ -7,13 +7,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.modules.compras.models import EstadoReserva, EstadoTiquete, Reserva, Tiquete
 from app.modules.noticias import service as noticias
 from app.modules.noticias.models import Noticia
 from app.modules.vuelos import service
 from app.modules.vuelos.models import EstadoVuelo, Vuelo
 from app.modules.vuelos.seeds import sembrar_vuelos_ejemplo
-from tests.conftest import auth_headers
+from tests.conftest import auth_headers, login, recargar
 from tests.test_compras import _cuerpo, _cupos, _item, _otro_cliente, _saldo, _token, _viajero
 from tests.test_contrato_vuelos import _agregar_vuelo, token_admin, token_cliente  # noqa: F401
 
@@ -30,7 +31,7 @@ def cab(client):
 
 @pytest.fixture()
 def con_saldo(client, cab):
-    client.post("/mi-billetera/agregar-saldo", json={"monto": 5_000_000}, headers=cab)
+    recargar(client, cab, 5_000_000)
     return cab
 
 
@@ -64,7 +65,7 @@ def test_rutas_de_administracion_exigen_administrador(client, token_cliente, met
     assert getattr(client, metodo)(ruta, headers=auth_headers(token_cliente)).status_code == 403
 
 
-@pytest.mark.parametrize("ruta", ["/noticias", "/noticias/suscripcion"])
+@pytest.mark.parametrize("ruta", ["/noticias/suscripcion"])
 def test_noticias_sin_token_401(client, ruta):
     assert client.get(ruta).status_code == 401
 
@@ -133,30 +134,49 @@ def test_no_se_edita_un_vuelo_que_ya_sucedio_estaba_cancelado_o_no_existe(client
     r = client.put(f"/admin/vuelos/{v['id']}", json=_edicion(v), headers=adm)
     assert r.status_code == 409 and r.json()["error"]["code"] == "vuelo_cancelado"
 
+
+def test_editar_no_acepta_estado_en_el_cuerpo(client, adm):
+    """HU12/HU13: `PUT` solo edita datos; el estado se cambia con `PATCH .../cancelar` o por tiempo (HU14)."""
+    v = _programar(client, adm)
+    cuerpo = _edicion(v)
+    cuerpo["estado"] = "cancelado"
+    r = client.put(f"/admin/vuelos/{v['id']}", json=cuerpo, headers=adm)
+    assert r.status_code == 422, r.text
+    assert "estado" in r.json()["error"]["fields"]
+
+    actual = client.get(f"/admin/vuelos/{v['id']}", headers=adm).json()
+    assert actual["estado"] == "programado"
+    assert actual["costo"] == v["costo"]  # ni siquiera se aplicaron los demas datos
+
     assert client.put("/admin/vuelos/99999", json=_edicion(v), headers=adm).status_code == 404
 
 
 # ============================================================================ HU13: cancelar vuelo
 def test_cancelar_un_vuelo_sin_tiquetes_no_pide_motivo(client, adm):
     v = _programar(client, adm)
+    # Opcional no significa cualquier cosa: la causa enviada debe ser un código conocido (`motivo` es detalle libre).
+    assert client.patch(
+        f"/admin/vuelos/{v['id']}/cancelar", json={"causa": "causa_inexistente"}, headers=adm
+    ).status_code == 422
     resp = client.patch(f"/admin/vuelos/{v['id']}/cancelar", json={}, headers=adm)
-    assert resp.status_code == 200 and resp.json()["estado"] == "cancelado"
+    assert resp.status_code == 200 and resp.json()["vuelo"]["estado"] == "cancelado" and resp.json()["afectados"] == []
     assert client.patch(f"/admin/vuelos/{v['id']}/cancelar", headers=adm).status_code == 409  # sin cuerpo y ya cancelado
 
 
-def test_cancelar_con_tiquetes_exige_causa_de_fuerza_mayor(client, db_session, adm, con_saldo):
+def test_cancelar_con_tiquetes_exige_causa_prefijada(client, db_session, adm, con_saldo):
     v = _programar(client, adm)
     vuelo = db_session.get(Vuelo, v["id"])
     assert client.post("/compras", json=_cuerpo(_item(vuelo)), headers=con_saldo).status_code == 201
 
-    for cuerpo in ({}, {"motivo": "corto"}, {"motivo": "   "}):
+    for cuerpo in ({}, {"motivo": "texto libre"}, {"motivo": "   "}, {"causa": "causa_inexistente"}):
         r = client.patch(f"/admin/vuelos/{v['id']}/cancelar", json=cuerpo, headers=adm)
-        assert r.status_code == 422 and "motivo" in r.json()["error"]["fields"], cuerpo
+        assert r.status_code == 422 and "causa" in r.json()["error"]["fields"], cuerpo
     assert client.patch(f"/admin/vuelos/{v['id']}/cancelar", json={"motivo": "x" * 301}, headers=adm).status_code == 422
     assert db_session.get(Vuelo, v["id"]).estado == EstadoVuelo.PROGRAMADO
 
 
-def test_cancelar_reintegra_compras_cancela_reservas_y_devuelve_cupos(client, db_session, adm, con_saldo):
+def test_cancelar_deja_pendientes_a_los_afectados_sin_reintegro_automatico(client, db_session, adm, con_saldo):
+    """D7 (Sprint 3): cancelar ya no reintegra solo; devuelve la lista de afectados con decision `pendiente`."""
     v = _programar(client, adm)
     vuelo = db_session.get(Vuelo, v["id"])
     antes = _saldo(client, con_saldo)
@@ -165,20 +185,20 @@ def test_cancelar_reintegra_compras_cancela_reservas_y_devuelve_cupos(client, db
     assert reserva.status_code == 201, reserva.text
     assert _saldo(client, con_saldo) == antes - compra["total"]
 
-    resp = client.patch(
-        f"/admin/vuelos/{v['id']}/cancelar", json={"motivo": "Cierre del aeropuerto por tormenta"}, headers=adm
-    )
-    assert resp.status_code == 200 and resp.json()["estado"] == "cancelado"
+    resp = client.patch(f"/admin/vuelos/{v['id']}/cancelar", json={"causa": "clima", "motivo": "Tormenta"}, headers=adm)
+    assert resp.status_code == 200 and resp.json()["vuelo"]["estado"] == "cancelado"
+    afectados = resp.json()["afectados"]
+    assert len(afectados) == 3 and {a["decision_cancelacion"] for a in afectados} == {"pendiente"}
+    assert {a["estado"] for a in afectados} == {"comprado", "reservado"}
 
-    assert _saldo(client, con_saldo) == antes  # reintegro total de la compra
-    db_session.expire_all()
-    estados = {t.estado for t in db_session.scalars(select(Tiquete).where(Tiquete.id_vuelo == vuelo.id))}
-    assert estados == {EstadoTiquete.CANCELADO}
-    assert db_session.scalars(select(Reserva)).one().estado == EstadoReserva.CANCELADA
-    assert _cupos(db_session, vuelo) == (vuelo.cupos_primera, vuelo.cupos_economica)
-    # y el historial del cliente lo muestra cancelado
-    hist = client.get("/mi-historial", headers=con_saldo).json()
-    assert all(t["estado"] == "cancelado" for op in hist["items"] for t in op["tiquetes"])
+    assert _saldo(client, con_saldo) == antes - compra["total"]  # nadie recibe dinero hasta que el admin decida
+    # el modo antiguo (`motivo` = codigo de la causa) sigue funcionando
+    v2 = _programar(client, adm)
+    r2 = client.patch(f"/admin/vuelos/{v2['id']}/cancelar", json={"motivo": "clima"}, headers=adm)
+    assert r2.status_code == 200
+    # y los afectados se pueden volver a consultar
+    otra = client.get(f"/admin/vuelos/{v['id']}/afectados", headers=adm)
+    assert otra.status_code == 200 and [a["id"] for a in otra.json()] == [a["id"] for a in afectados]
 
 
 def test_un_vuelo_cancelado_ya_no_se_puede_comprar_ni_reservar(client, db_session, adm, con_saldo):
@@ -290,6 +310,154 @@ def test_publicar_faltantes_ignora_vuelos_programados_hace_mas_de_8_dias(client,
     assert noticias.publicar_faltantes(db_session) == 0
 
 
+def test_publicar_faltantes_crea_noticia_aun_con_noticia_manual_sin_vuelo(client, db_session, adm):
+    # Una noticia manual tiene id_vuelo=NULL. Con `NOT IN (SELECT id_vuelo ...)`
+    # ese NULL hacia que ningun vuelo se publicara (SQL UNKNOWN).
+    manual = client.post(
+        "/admin/noticias", headers=adm,
+        json={"titulo": "Aviso general", "contenido": "Sin vuelo asociado", "id_vuelo": None},
+    )
+    assert manual.status_code == 201, manual.text
+    antes = len(db_session.scalars(select(Noticia)).all())
+
+    vuelo = _agregar_vuelo(db_session, "BOG", "MDE", dias=10)
+    assert noticias.publicar_faltantes(db_session) == 1
+
+    creada = db_session.scalar(select(Noticia).where(Noticia.id_vuelo == vuelo.id))
+    assert creada is not None
+    assert len(db_session.scalars(select(Noticia)).all()) == antes + 1
+
+
+def test_listar_noticias_acepta_pagina_y_tamano(client, adm, cab):
+    for destino in ("MDE", "CLO", "CTG"):
+        _programar(client, adm, destino=destino)
+
+    primera = client.get("/noticias?pagina=1&tamano=2", headers=cab).json()
+    segunda = client.get("/noticias?pagina=2&tamano=2", headers=cab).json()
+
+    assert primera["pagina"] == 1 and primera["tamano"] == 2
+    assert segunda["pagina"] == 2 and segunda["tamano"] == 2
+    assert segunda["total"] == primera["total"] >= 3
+    assert len(primera["items"]) == 2
+    assert 1 <= len(segunda["items"]) <= 2
+    ids_primera = {n["id"] for n in primera["items"]}
+    ids_segunda = {n["id"] for n in segunda["items"]}
+    assert ids_primera.isdisjoint(ids_segunda)
+
+
+def test_noticia_manual_sin_vuelo_aparece_en_el_listado_y_en_el_detalle(client, adm, cab):
+    r = client.post(
+        "/admin/noticias",
+        headers=adm,
+        json={
+            "titulo": "Nuevos destinos para el próximo mes",
+            "contenido": "Estamos ampliando nuestra ruta nacional.",
+            "id_vuelo": None,
+        },
+    )
+    assert r.status_code == 201, r.text
+    creada = r.json()
+    assert creada["vuelo_id"] is None and creada["titulo"] == "Nuevos destinos para el próximo mes"
+
+    items = client.get("/noticias", headers=cab).json()["items"]
+    assert any(n["id"] == creada["id"] for n in items)
+
+    detalle = client.get(f"/noticias/{creada['id']}", headers=cab)
+    assert detalle.status_code == 200, detalle.text
+    assert detalle.json()["vuelo_id"] is None
+    assert detalle.json()["titulo"] == "Nuevos destinos para el próximo mes"
+
+
+def test_noticia_manual_vencida_no_aparece(client, adm, cab):
+    ayer = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    r = client.post(
+        "/admin/noticias",
+        headers=adm,
+        json={"titulo": "Promoción vencida", "contenido": "Ya no vigente", "vigente_hasta": ayer},
+    )
+    assert r.status_code == 201, r.text
+    assert all(n["id"] != r.json()["id"] for n in client.get("/noticias", headers=cab).json()["items"])
+    assert client.get(f"/noticias/{r.json()['id']}", headers=cab).status_code == 404
+
+
+def test_detalle_de_noticia_de_vuelo_trae_los_datos_actualizados(client, adm, cab):
+    v = _programar(client, adm)
+    client.put(f"/admin/vuelos/{v['id']}", json=_edicion(v, precio=199_000), headers=adm)
+    [n] = [x for x in client.get("/noticias", headers=cab).json()["items"] if x["vuelo_id"] == v["id"]]
+
+    detalle = client.get(f"/noticias/{n['id']}", headers=cab)
+    assert detalle.status_code == 200, detalle.text
+    assert detalle.json()["origen"] == {"ciudad": "Bogotá", "codigo": "BOG"}
+    assert detalle.json()["destino"]["codigo"] == "MDE"
+    assert detalle.json()["precio"] == 199_000
+
+
+def test_detalle_de_noticia_inexistente_da_404(client, cab):
+    r = client.get("/noticias/99999", headers=cab)
+    assert r.status_code == 404 and r.json()["error"]["code"] == "noticia_no_encontrada"
+
+
+# ============================================================================ Borrado logico de noticias (solo admin)
+def test_eliminar_noticia_de_vuelo_la_oculta_y_no_se_regenera(client, db_session, adm, cab):
+    v = _programar(client, adm)
+    [n] = [x for x in client.get("/noticias", headers=cab).json()["items"] if x["vuelo_id"] == v["id"]]
+
+    assert client.delete(f"/admin/noticias/{n['id']}", headers=adm).status_code == 204
+    assert all(x["id"] != n["id"] for x in client.get("/noticias", headers=cab).json()["items"])
+    assert client.get(f"/noticias/{n['id']}", headers=cab).status_code == 404
+
+    db_session.expire_all()
+    fila = db_session.get(Noticia, n["id"])
+    assert fila is not None and fila.eliminada_en is not None  # borrado logico, no fisico
+    assert noticias.publicar_noticias_faltantes(db_session) == 0  # no se vuelve a publicar
+    assert client.get(f"/noticias/{n['id']}", headers=cab).status_code == 404
+
+
+def test_eliminar_noticia_manual_la_saca_del_listado_y_de_los_correos(client, db_session, adm, cab, correos):
+    r = client.post(
+        "/admin/noticias", headers=adm,
+        json={"titulo": "Aviso que se retira", "contenido": "Contenido del aviso"},
+    )
+    assert r.status_code == 201, r.text
+    id_noticia = r.json()["id"]
+    client.put("/noticias/suscripcion", json={"correo": "suscrito@correo.com"}, headers=cab)
+    antes = len(correos)
+
+    assert client.delete(f"/admin/noticias/{id_noticia}", headers=adm).status_code == 204
+    assert id_noticia not in {n["id"] for n in client.get("/noticias", headers=cab).json()["items"]}
+    assert not any(n.id == id_noticia for n in noticias.listar_vigentes(db_session))
+
+    _programar(client, adm)
+    enviados = [c for c in correos[antes:] if c["destinatario"] == "suscrito@correo.com"]
+    assert enviados and all("Aviso que se retira" not in c["cuerpo"] for c in enviados)
+
+
+def test_eliminar_noticia_es_idempotente_y_da_404_si_no_existe(client, adm):
+    r = client.post(
+        "/admin/noticias", headers=adm,
+        json={"titulo": "Aviso", "contenido": "Contenido"},
+    )
+    id_noticia = r.json()["id"]
+    assert client.delete(f"/admin/noticias/{id_noticia}", headers=adm).status_code == 204
+    assert client.delete(f"/admin/noticias/{id_noticia}", headers=adm).status_code == 204
+    r = client.delete("/admin/noticias/99999", headers=adm)
+    assert r.status_code == 404 and r.json()["error"]["code"] == "noticia_no_encontrada"
+
+
+def test_eliminar_noticia_solo_lo_puede_hacer_un_administrador(client, adm, cab):
+    r = client.post(
+        "/admin/noticias", headers=adm,
+        json={"titulo": "Aviso", "contenido": "Contenido"},
+    )
+    id_noticia = r.json()["id"]
+    root = login(client, get_settings().ROOT_ID, get_settings().ROOT_PASSWORD)
+
+    assert client.delete(f"/admin/noticias/{id_noticia}").status_code == 401
+    assert client.delete(f"/admin/noticias/{id_noticia}", headers=cab).status_code == 403
+    assert client.delete(f"/admin/noticias/{id_noticia}", headers=auth_headers(root)).status_code == 403
+    assert client.delete(f"/admin/noticias/{id_noticia}", headers=adm).status_code == 204
+
+
 # ============================================================================ HU11: suscripcion
 def test_suscripcion_alta_consulta_cambio_y_baja(client, cab):
     assert client.get("/noticias/suscripcion", headers=cab).json() == {"suscrito": False, "correo": "ana.gomez@example.com"}
@@ -318,3 +486,76 @@ def test_los_suscritos_reciben_un_correo_al_programarse_un_vuelo(client, adm, ca
     antes = len(correos)
     _programar(client, adm, dias=11)
     assert not [c for c in correos[antes:] if c["destinatario"] == "suscrito@correo.com"]
+
+
+def test_noticia_manual_avisa_por_correo_a_los_suscritos(client, adm, cab, correos):
+    client.put("/noticias/suscripcion", json={"correo": "suscrito@correo.com"}, headers=cab)
+    antes = len(correos)
+
+    r = client.post(
+        "/admin/noticias", headers=adm,
+        json={"titulo": "Noticia nueva", "contenido": "Contenido de la noticia"},
+    )
+    assert r.status_code == 201, r.text
+    enviados = [c for c in correos[antes:] if c["destinatario"] == "suscrito@correo.com"]
+    assert len(enviados) == 1
+    assert "Noticia nueva" in enviados[0]["asunto"] and "Noticia nueva" in enviados[0]["cuerpo"]
+    assert "Contenido de la noticia" in enviados[0]["cuerpo"]
+    assert "/cancelar-suscripcion?token=" in enviados[0]["cuerpo"]
+    assert "/noticias" in enviados[0]["cuerpo"]
+
+
+def test_noticia_manual_sin_suscriptores_no_envia_correos(client, adm, correos):
+    antes = len(correos)
+    r = client.post(
+        "/admin/noticias", headers=adm,
+        json={"titulo": "Sin destinatarios", "contenido": "Nadie suscrito"},
+    )
+    assert r.status_code == 201, r.text
+    assert len(correos) == antes
+
+
+def test_noticia_manual_eliminada_no_se_reenvia(client, adm, cab, correos):
+    r = client.post(
+        "/admin/noticias", headers=adm,
+        json={"titulo": "Aviso retirado", "contenido": "Contenido"},
+    )
+    assert r.status_code == 201, r.text
+    id_noticia = r.json()["id"]
+    client.put("/noticias/suscripcion", json={"correo": "suscrito@correo.com"}, headers=cab)
+    assert client.delete(f"/admin/noticias/{id_noticia}", headers=adm).status_code == 204
+
+    antes = len(correos)
+    assert noticias.notificar_suscriptores_de_noticia(id_noticia) == 0
+    assert len(correos) == antes
+
+
+def test_noticia_de_vuelo_eliminada_no_se_envia(client, adm, cab, correos):
+    v = _programar(client, adm)
+    [n] = [x for x in client.get("/noticias").json()["items"] if x["vuelo_id"] == v["id"]]
+    client.put("/noticias/suscripcion", json={"correo": "suscrito@correo.com"}, headers=cab)
+    assert client.delete(f"/admin/noticias/{n['id']}", headers=adm).status_code == 204
+
+    antes = len(correos)
+    assert noticias.notificar_suscriptores(v["id"]) == 0
+    assert len(correos) == antes
+
+
+@pytest.mark.parametrize("origen", [
+    "http://localhost:5173",
+    "http://127.0.0.1:5174",
+    "http://192.168.1.12:5173",
+    "http://10.0.0.5:5175",
+])
+def test_cors_permite_las_urls_de_red_y_puertos_alternos_de_vite(client, origen):
+    """Si el preflight falla, el navegador convierte el POST en error de red."""
+    r = client.options(
+        "/admin/noticias",
+        headers={
+            "Origin": origen,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert r.headers.get("access-control-allow-origin") == origen
+    assert "POST" in r.headers.get("access-control-allow-methods", "")

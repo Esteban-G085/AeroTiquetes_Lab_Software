@@ -1,28 +1,71 @@
 import { http } from '@/services/http'
 
-// Cliente de API de Noticias (B2-15, HU11). Contrato: docs/CONTRATO_SPRINT2.md §4
-// La noticia de un vuelo la crea el backend al programarlo y la retira sola (8 días o al realizarse el vuelo).
+// Cliente de API del módulo Noticias (HU11). Contrato con B2:
+//   GET  /noticias                        → lista de noticias publicadas
+//   GET  /noticias/{id}                   → detalle de una noticia
+//   GET  /noticias/suscripcion            → estado de suscripción del cliente
+//   PUT  /noticias/suscripcion  {correo}  → suscribir al cliente autenticado
+//   DELETE /noticias/suscripcion          → cancelar la suscripción del cliente
+//   POST /noticias/suscripcion/cancelar   → cancelar desde enlace del correo (público, con token)
+//   POST /admin/noticias                  → crear noticia (solo administrador)
+//   DELETE /admin/noticias/{id}           → eliminar noticia (solo administrador, borrado lógico)
+// Solo clientes autenticados pueden suscribirse/cancelar; consultar es público.
 
-/** GET /noticias → [{ id, tipo: 'vuelo' | 'promocion', titulo, vuelo_id, origen, destino, salida, salida_zona, precio, moneda,
- *                    descuento_pct?, precio_original?, imagen_url?, publicada_en, vigente_hasta }] */
-export async function listarNoticias() {
-  const { data } = await http.get('/noticias')
-  return Array.isArray(data) ? data : data?.items ?? []
+/** HU11 — Listar noticias vigentes (paginado; el backend max. 100 por página). */
+export async function listarNoticias({ pagina, tamano } = {}) {
+  const params = {}
+  if (pagina != null) params.pagina = pagina
+  if (tamano != null) params.tamano = tamano
+  const { data } = await http.get('/noticias', Object.keys(params).length ? { params } : undefined)
+  const items = Array.isArray(data) ? data : data?.items ?? []
+  return {
+    total: Number(data?.total ?? items.length),
+    pagina: Number(data?.pagina ?? pagina ?? 1),
+    tamano: Number(data?.tamano ?? tamano ?? 0),
+    items,
+  }
 }
 
-/** GET /noticias/suscripcion → { suscrito, correo } */
-export async function obtenerSuscripcion() {
+/** HU11 — Consultar el detalle de una noticia. */
+export async function obtenerNoticia(id) {
+  const { data } = await http.get(`/noticias/${encodeURIComponent(id)}`)
+  return data
+}
+
+/** HU11 — Consultar si el cliente autenticado está suscrito a las noticias. */
+export async function estadoSuscripcion() {
   const { data } = await http.get('/noticias/suscripcion')
   return data
 }
 
-/** PUT /noticias/suscripcion { correo } → { suscrito: true, correo } */
-export async function suscribirse(correo) {
-  const { data } = await http.put('/noticias/suscripcion', { correo: correo.trim() })
+/** Alias del contrato F1: `obtenerSuscripcion` == `estadoSuscripcion`. */
+export const obtenerSuscripcion = estadoSuscripcion
+
+/** HU11 — Suscribir al cliente autenticado con el correo donde quiere recibir las noticias. */
+export async function suscribirseNoticias(correo) {
+  const { data } = await http.put('/noticias/suscripcion', { correo })
   return data
 }
 
-/** DELETE /noticias/suscripcion */
-export async function cancelarSuscripcion() {
-  await http.delete('/noticias/suscripcion')
+/** HU11 — Cancelar la suscripción del cliente autenticado a las noticias. */
+export async function cancelarSuscripcionNoticias() {
+  const { data } = await http.delete('/noticias/suscripcion')
+  return data
+}
+
+/** HU11 — Cancelar la suscripción desde el enlace del correo (público, con token). */
+export async function cancelarConToken(token) {
+  const { data } = await http.post('/noticias/suscripcion/cancelar', { token })
+  return data
+}
+
+/** HU11 (admin) — Crear una noticia manualmente. */
+export async function crearNoticia(payload) {
+  const { data } = await http.post('/admin/noticias', payload)
+  return data
+}
+
+/** HU11 (admin) — Eliminar una noticia (borrado lógico; solo administrador). */
+export async function eliminarNoticia(id) {
+  await http.delete(`/admin/noticias/${encodeURIComponent(id)}`)
 }

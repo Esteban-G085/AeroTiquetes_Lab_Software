@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button, Icon, Notice, Skeleton } from '@/components/ui'
 import { EmptyState, ErrorState, useToast } from '@/components/feedback'
@@ -6,8 +6,9 @@ import { PageHeader } from '@/components/layout'
 import { FlightCard, Stepper, toFlightProps } from '@/components/travel'
 import { useCart } from '@/context'
 import { useAsyncData } from '@/utils/useAsyncData'
+import { formatPrice } from '@/utils/format'
 import { crearReserva, obtenerMisDatos, obtenerVuelo } from '../api'
-import { CLASES, MAX_TIQUETES_VUELO, VIAJERO_VACIO, cupoRestante, validarViajeros } from '../rules'
+import { CLASES, MAX_TIQUETES_VUELO, VIAJERO_VACIO, cupoRestante, datosViajeroDesdePerfil, normalizarDocumento, precioParaClase, validarViajeros } from '../rules'
 import { useRegreso } from '../hooks/useRegreso'
 import ViajeroFields from '../components/ViajeroFields'
 import RegresoSelector from '../components/RegresoSelector'
@@ -34,6 +35,8 @@ function Formulario({ vuelo }) {
   const [general, setGeneral] = useState([])
   const [busy, setBusy] = useState(false)
   const [usingMine, setUsingMine] = useState(false)
+  const [perfil, setPerfil] = useState(null)
+  const [autocompletado, setAutocompletado] = useState('')
   const [resultado, setResultado] = useState(null)
 
   const reg = useRegreso(trayecto === 'ida_vuelta', vuelo.id)
@@ -41,13 +44,36 @@ function Formulario({ vuelo }) {
   const maximo = Math.max(cupoRestante(tiquetesCliente), 0)
   const sinCupos = vuelo.cupos_disponibles === 0
 
+  // El perfil se consulta una sola vez. Permite completar CUALQUIER viajero cuyo documento
+  // coincida con el de la cuenta, sin depender de que pulse "Usar mis datos".
+  useEffect(() => {
+    let vigente = true
+    Promise.resolve(obtenerMisDatos())
+      .then((p) => { if (vigente) setPerfil(p ?? null) })
+      .catch(() => {}) // sin perfil no hay autocompletado: el formulario sigue siendo usable
+    return () => { vigente = false }
+  }, [])
+
+  // La silla NO se elige: el backend asigna una libre al azar al confirmar la compra o reserva.
+
   const setCampo = (i, campo, valor) => {
     setViajeros((list) => list.map((v, idx) => (idx === i ? { ...v, [campo]: valor } : v)))
     setErrors((prev) => (prev[i]?.[campo] ? prev.map((e, idx) => (idx === i ? { ...e, [campo]: undefined } : e)) : prev))
+    if (campo === 'documento') setAutocompletado('')
   }
 
   const agregarViajero = () => setViajeros((l) => (l.length < Math.min(maximo, MAX_TIQUETES_VUELO) ? [...l, { ...VIAJERO_VACIO }] : l))
   const quitarViajero = (i) => { setViajeros((l) => l.filter((_, idx) => idx !== i)); setErrors([]); setGeneral([]) }
+
+  /** Al salir del documento: si coincide con el de la cuenta, completa los datos de ESE viajero. */
+  function completarDesdeDocumento(i, documento) {
+    if (!perfil?.dni) return
+    const escrito = normalizarDocumento(documento)
+    if (!escrito || escrito !== normalizarDocumento(perfil.dni)) return
+    setViajeros((list) => list.map((v, idx) => (idx === i ? datosViajeroDesdePerfil(perfil, v) : v)))
+    setErrors((prev) => prev.map((e, idx) => (idx === i ? {} : e)))
+    setAutocompletado(`Datos del viajero ${i + 1} completados desde tu cuenta. Puedes editarlos.`)
+  }
 
   async function usarMisDatos() {
     setUsingMine(true)
@@ -67,10 +93,20 @@ function Formulario({ vuelo }) {
     }
   }
 
-  const items = () => [
-    { vuelo, clase, viajeros, tramo: 'ida' },
-    ...(trayecto === 'ida_vuelta' && regreso ? [{ vuelo: regreso, clase, viajeros, tramo: 'vuelta' }] : []),
-  ]
+  const items = () => {
+    const completo = trayecto === 'ida_vuelta' && regreso
+    return [
+      {
+        vuelo,
+        clase,
+        viajeros,
+        tramo: 'ida',
+        trayecto: completo ? 'ida_vuelta' : 'ida',
+        ...(completo ? { vuelo_regreso_id: regreso.id } : {}),
+      },
+      ...(completo ? [{ vuelo: regreso, clase, viajeros, tramo: 'vuelta' }] : []),
+    ]
+  }
 
   function validar() {
     const res = validarViajeros(viajeros, { salidaIso: vuelo.salida, tiquetesCliente })
@@ -106,9 +142,7 @@ function Formulario({ vuelo }) {
       const lista = items()
       const r = await crearReserva(lista)
       lista.forEach((i) => cart.removeItem(i.vuelo.id)) // no puede haber compra y reserva activas del mismo vuelo
-      setResultado({
-        reservas: (r.reservas ?? []).map((x) => ({ ...x, tramo: String(x.vuelo?.id) === String(vuelo.id) ? 'ida' : 'vuelta' })),
-      })
+      setResultado({ reservas: r.reservas ?? [] })
     } catch (err) {
       onApiError(err)
     } finally {
@@ -124,22 +158,27 @@ function Formulario({ vuelo }) {
   return (
     <div className="co-page">
       <PageHeader eyebrow="Reserva o compra" title={`${vuelo.origen.ciudad} a ${vuelo.destino.ciudad}`}
-        subtitle="Elige tu trayecto y la clase, y registra a cada viajero." />
+        subtitle="Elige tu trayecto y la clase, y registra a cada viajero. La silla se asigna al azar al confirmar." />
       <div className="mb-4"><Stepper steps={PASOS} current={0} label="Progreso de la compra" /></div>
 
       <div className="co-layout">
-        <form ref={formRef} className="co-form" noValidate onSubmit={(e) => { e.preventDefault(); agregarAlCarrito() }}>
+        <form ref={formRef} className="co-form" noValidate onSubmit={(e) => {
+          e.preventDefault()
+          agregarAlCarrito()
+        }}>
           <FlightCard {...toFlightProps(vuelo)} />
 
           {existing && <Notice tone="info">Este vuelo ya está en tu carrito. Al guardar, se actualizará con lo que completes aquí.</Notice>}
           {sinCupos && <Notice tone="warning">Este vuelo no tiene cupos disponibles por ahora.</Notice>}
           {!sinCupos && maximo === 0 && <Notice tone="warning">Ya tienes {MAX_TIQUETES_VUELO} tiquetes en este vuelo, que es el máximo por cliente.</Notice>}
+          {autocompletado && <Notice tone="info">{autocompletado}</Notice>}
           {general.length > 0 && (
             <Notice tone="danger" tabIndex={-1}>
               {general.length === 1 ? general[0] : <ul className="mb-0 ps-3">{general.map((g) => <li key={g}>{g}</li>)}</ul>}
             </Notice>
           )}
 
+          <>
           <section className="at-card co-section" aria-labelledby="co-trayecto">
             <h2 id="co-trayecto" className="co-section__title">Trayecto</h2>
             <div className="co-seg" role="radiogroup" aria-labelledby="co-trayecto">
@@ -153,9 +192,9 @@ function Formulario({ vuelo }) {
             </div>
             {trayecto === 'ida_vuelta' && (
               <div className="mt-3">
-                <p className="co-section__hint">Cada tramo es un tiquete independiente: se paga, se cancela y se consulta por separado.</p>
+                <p className="co-section__hint">Los dos tramos comparten código de reserva y se pagan en una sola operación; la silla de cada tiquete se asigna al azar.</p>
                 <RegresoSelector status={reg.status === 'idle' ? 'loading' : reg.status} vuelos={reg.vuelos} error={reg.error}
-                  value={regreso?.id} onChange={(v) => { setRegreso(v); setRegresoError('') }} />
+                  clase={clase} value={regreso?.id} onChange={(v) => { setRegreso(v); setRegresoError('') }} />
                 {regresoError && <div role="alert" tabIndex={-1} className="at-field__error mt-2">{regresoError}</div>}
               </div>
             )}
@@ -169,10 +208,11 @@ function Formulario({ vuelo }) {
                   <input type="radio" name="clase" value={c.value} checked={clase === c.value} disabled={bloqueado} onChange={() => setClase(c.value)} />
                   <span className="co-class__name">{c.label}</span>
                   <span className="co-class__hint">{c.value === 'primera' ? 'Cabina delantera' : 'Cabina principal'}</span>
+                  <span className="co-class__price">{formatPrice(precioParaClase(vuelo, c.value), vuelo.moneda)} por persona</span>
                 </label>
               ))}
             </div>
-            <p className="co-section__hint">El valor del vuelo es el mismo en ambas clases.</p>
+            <p className="co-section__hint">Tarifa por persona y trayecto; se aplica a cada viajero y a cada tramo.</p>
           </section>
 
           <section className="at-card co-section" aria-labelledby="co-viajeros">
@@ -183,6 +223,7 @@ function Formulario({ vuelo }) {
             {viajeros.map((v, i) => (
               <ViajeroFields key={i} index={i} value={v} errors={errors[i] ?? {}}
                 onChange={(campo, valor) => setCampo(i, campo, valor)}
+                onDocumentoBlur={(documento) => completarDesdeDocumento(i, documento)}
                 onUseMine={i === 0 ? usarMisDatos : undefined} usingMine={usingMine}
                 onRemove={i > 0 ? () => quitarViajero(i) : undefined} />
             ))}
@@ -190,6 +231,7 @@ function Formulario({ vuelo }) {
               <Icon name="plus" size={16} /> Agregar otro viajero
             </Button>
           </section>
+          </>
         </form>
 
         <aside className="co-aside">
@@ -198,7 +240,7 @@ function Formulario({ vuelo }) {
               <Button size="lg" onClick={agregarAlCarrito} disabled={bloqueado || busy}>{existing ? 'Actualizar carrito' : 'Agregar al carrito'}</Button>
               <Button variant="outline-primary" onClick={reservar} loading={busy} disabled={bloqueado}>Reservar sin pagar</Button>
               <p className="co-actions__hint">
-                La reserva dura 24 horas y guarda tu cupo sin pagar. Al comprar pagas con tu billetera y recibes el código de reserva.
+                La silla se asigna al azar al confirmar. La reserva dura 24 horas y guarda tu cupo sin pagar; al comprar pagas con tu billetera y recibes el código de reserva.
               </p>
             </div>
           </ResumenViaje>

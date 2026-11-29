@@ -1,7 +1,9 @@
-"""Contrato de Noticias: la forma que espera `frontend/src/features/noticias` (ver `CONTRATO_SPRINT2.md` §4)."""
+"""Contratos de Noticias y suscripciones (Sprint 2, B2-15)."""
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+from app.modules.vuelos.schemas import VueloOut
 
 
 class CiudadNoticia(BaseModel):
@@ -13,7 +15,9 @@ class NoticiaOut(BaseModel):
     id: int
     tipo: str
     titulo: str | None = None
-    vuelo_id: int
+    contenido: str | None = None
+    # Una noticia manual del administrador no tiene vuelo asociado (B2-15 / HU11).
+    vuelo_id: int | None = None
     origen: CiudadNoticia
     destino: CiudadNoticia
     salida: datetime
@@ -27,13 +31,30 @@ class NoticiaOut(BaseModel):
     precio_original: int | None = None
 
 
-class ListaNoticias(BaseModel):
+class PaginaNoticias(BaseModel):
+    total: int
+    pagina: int
+    tamano: int
     items: list[NoticiaOut]
+
+
+class NoticiaCrear(BaseModel):
+    """Cuerpo de `POST /admin/noticias`. El administrador crea una noticia manualmente."""
+    id_vuelo: int | None = Field(None, description="Vuelo al que esta vinculada la noticia (opcional).")
+    tipo: str = Field("vuelo", max_length=20, description="Tipo de noticia.")
+    titulo: str | None = Field(None, max_length=200, description="Titulo de la noticia.")
+    contenido: str | None = Field(None, description="Contenido/cuerpo de la noticia.")
+    imagen_url: str | None = Field(None, max_length=500, description="URL de la imagen alusiva.")
+    vigente_hasta: datetime | None = Field(None, description="Fecha hasta la que esta vigente (si se omite, 8 dias desde ahora).")
 
 
 class SuscripcionOut(BaseModel):
     suscrito: bool
     correo: str | None = None
+
+
+class CancelarPorToken(BaseModel):
+    token: str = Field(min_length=10, max_length=64, description="El `token` del enlace del correo.")
 
 
 class SuscripcionCrear(BaseModel):

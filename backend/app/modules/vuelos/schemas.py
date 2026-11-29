@@ -8,10 +8,18 @@ las muestra en la zona horaria de cada ciudad.
 from datetime import date, datetime, time
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Los enums de dominio viven en models.py (una sola definicion para la API y la base de datos).
-from app.modules.vuelos.models import EstadoVuelo, GrupoInternacional, TipoVuelo
+from app.modules.vuelos.models import (
+    Asiento,
+    ClaseAsiento,
+    EstadoAsiento,
+    EstadoVuelo,
+    GrupoInternacional,
+    TipoVuelo,
+    Vuelo,
+)
 
 
 class ClaseVuelo(str, Enum):
@@ -25,6 +33,17 @@ class OrdenVuelos(str, Enum):
     PRECIO_DESC = "precio_desc"
     DURACION_ASC = "duracion_asc"
     DURACION_DESC = "duracion_desc"
+
+
+class MotivoCancelacion(str, Enum):
+    """Causas prefijadas de cancelacion (HU13). Se validan, pero NO se persisten."""
+
+    CLIMA = "clima"
+    EMERGENCIA_MEDICA = "emergencia_medica"
+    FALLA_TECNICA = "falla_tecnica"
+    HUELGA = "huelga"
+    RESTRICCION = "restriccion"
+    SOBREVENTA = "sobreventa"
 
 
 class UsoCiudad(str, Enum):
@@ -66,6 +85,10 @@ class CiudadVuelo(BaseModel):
 # ---------------------------------------------------------------------------
 # Vuelos
 # ---------------------------------------------------------------------------
+class PromocionVuelo(BaseModel):
+    porcentaje: int = Field(description="Descuento entero de 1 a 100.")
+
+
 class VueloOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -78,10 +101,31 @@ class VueloOut(BaseModel):
     salida_utc: datetime
     llegada_utc: datetime = Field(description="salida + duracion, calculada por el backend (D15).")
     duracion_min: int
-    costo: int = Field(description="Por persona, en COP. No depende de la clase (D3).")
+    costo: int = Field(description="Por persona, en COP. Clase economica (D3).")
+    costo_primera: int = Field(description="Por persona, en COP. Clase primera. Si no se indica, igual que economica.")
+    precio_efectivo: int | None = Field(
+        None, description="Tarifa cobrada por persona segun la clase pedida en la busqueda, con la promocion vigente."
+    )
     cupos_economica: int
     cupos_primera: int
     fecha_programacion: datetime
+    tiquetes_vendidos: int = Field(0, description="Tiquetes activos (reservados o comprados).")
+    # Promocion (Sprint 3, HU25 / D6): descuento activo y precios ya con el descuento. `costo` y
+    # `costo_primera` siguen siendo la tarifa base; lo que se cobra es el precio efectivo.
+    promocion: PromocionVuelo | None = Field(None, description="Descuento activo (hasta la salida); null si no hay.")
+    costo_efectivo: int | None = Field(None, description="Tarifa economica con el descuento (igual a `costo` sin promocion).")
+    costo_primera_efectivo: int | None = Field(None, description="Tarifa de primera con el descuento.")
+
+    @model_validator(mode="after")
+    def _precio_por_defecto(self):
+        # Los detalles y otras respuestas que no piden clase muestran la tarifa economica.
+        if self.costo_efectivo is None:
+            self.costo_efectivo = self.costo
+        if self.costo_primera_efectivo is None:
+            self.costo_primera_efectivo = self.costo_primera
+        if self.precio_efectivo is None:
+            self.precio_efectivo = self.costo_efectivo
+        return self
 
 
 class PaginaVuelos(BaseModel):
@@ -91,33 +135,63 @@ class PaginaVuelos(BaseModel):
     items: list[VueloOut]
 
     @classmethod
-    def armar(cls, total: int, vuelos: list, pagina: int, tamano: int) -> "PaginaVuelos":
+    def armar(
+        cls, total: int, vuelos: list, pagina: int, tamano: int, clase: ClaseVuelo | None = None
+    ) -> "PaginaVuelos":
         """Pagina de respuesta a partir de modelos `Vuelo` de SQLAlchemy."""
-        return cls(total=total, pagina=pagina, tamano=tamano, items=[VueloOut.model_validate(v) for v in vuelos])
+        items = []
+        for vuelo in vuelos:
+            item = VueloOut.model_validate(vuelo)
+            if clase == ClaseVuelo.PRIMERA:
+                item = item.model_copy(update={"precio_efectivo": vuelo.costo_primera_efectivo})
+            items.append(item)
+        return cls(total=total, pagina=pagina, tamano=tamano, items=items)
 
 
-class VueloAdminOut(VueloOut):
-    """Vuelo en las pantallas del administrador: ademas, cuantos tiquetes activos (comprados o reservados) tiene."""
+def vuelo_con_tiquetes_vendidos(vuelo: Vuelo, tiquetes_vendidos: int = 0) -> VueloOut:
+    """Construye un VueloOut a partir de un modelo Vuelo, agregando tiquetes_vendidos."""
+    return VueloOut(
+        id=vuelo.id,
+        codigo=vuelo.codigo,
+        tipo=vuelo.tipo,
+        estado=vuelo.estado,
+        origen=CiudadVuelo(
+            codigo=vuelo.origen.codigo,
+            nombre=vuelo.origen.nombre,
+            pais=vuelo.origen.pais,
+            zona_horaria=vuelo.origen.zona_horaria,
+        ),
+        destino=CiudadVuelo(
+            codigo=vuelo.destino.codigo,
+            nombre=vuelo.destino.nombre,
+            pais=vuelo.destino.pais,
+            zona_horaria=vuelo.destino.zona_horaria,
+        ),
+        salida_utc=vuelo.salida_utc,
+        llegada_utc=vuelo.llegada_utc,
+        duracion_min=vuelo.duracion_min,
+        costo=vuelo.costo,
+        costo_primera=vuelo.costo_primera,
+        cupos_economica=vuelo.cupos_economica,
+        cupos_primera=vuelo.cupos_primera,
+        fecha_programacion=vuelo.fecha_programacion,
+        tiquetes_vendidos=tiquetes_vendidos,
+        promocion=vuelo.promocion,
+        costo_efectivo=vuelo.costo_efectivo,
+        costo_primera_efectivo=vuelo.costo_primera_efectivo,
+    )
 
-    tiquetes_vendidos: int = Field(0, description="Tiquetes activos: comprados o reservados (retienen cupo).")
 
+class AsientoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
 
-class PaginaVuelosAdmin(BaseModel):
-    total: int
-    pagina: int
-    tamano: int
-    items: list[VueloAdminOut]
-
-
-class ListaVuelosAdmin(BaseModel):
-    total: int
-    items: list[VueloAdminOut]
-
-
-def vuelo_admin(vuelo, vendidos: int) -> VueloAdminOut:
-    out = VueloAdminOut.model_validate(vuelo)
-    out.tiquetes_vendidos = vendidos
-    return out
+    id: int
+    numero: str
+    fila: int
+    columna: str
+    clase: ClaseAsiento
+    estado: EstadoAsiento
+    id_tiquete: int | None = None
 
 
 class VueloCrear(BaseModel):
@@ -129,22 +203,53 @@ class VueloCrear(BaseModel):
     fecha: date = Field(description="YYYY-MM-DD")
     hora: time = Field(description="HH:MM en hora de Colombia (America/Bogota)")
     duracion: int = Field(gt=0, description="Minutos")
-    costo: int = Field(gt=0, description="Por persona, en COP")
+    costo: int = Field(gt=0, description="Por persona, en COP. Clase economica.")
+    costo_primera: int | None = Field(None, gt=0, description="Por persona, en COP. Clase primera. Si se omite, igual que economica.")
 
 
 class VueloEditar(BaseModel):
-    """Edicion de un vuelo programado (HU12): fecha, hora, origen, destino, duracion y costo.
+    """Cuerpo de `PUT /admin/vuelos/{id}` (HU12). Es un reemplazo: se envian todos los datos del vuelo.
 
-    Fecha y hora en hora de Colombia, igual que al programarlo. El tipo (nacional o internacional) no cambia.
+    El `tipo` NO se envia: se deduce de las ciudades (si alguna es del exterior, es internacional).
+    El `estado` NO se envia: se cambia solo con `PATCH /admin/vuelos/{id}/cancelar` o por el paso
+    automatico del tiempo (`sincronizar_estados`, HU14).
     """
 
-    fecha: date = Field(description="YYYY-MM-DD")
-    hora: time = Field(description="HH:MM en hora de Colombia (America/Bogota)")
+    model_config = ConfigDict(extra="forbid")  # rechaza `estado`: ese campo no es editable aqui
+
     origen: str = Field(min_length=3, max_length=3, description="Codigo de ciudad, ej. BOG")
     destino: str = Field(min_length=3, max_length=3, description="Codigo de ciudad, ej. MDE")
-    duracion_min: int = Field(gt=0, le=1440, description="Minutos")
-    precio: int = Field(gt=0, le=100_000_000, description="Por persona, en COP")
+    fecha: date = Field(description="YYYY-MM-DD")
+    hora: time = Field(description="HH:MM en hora de Colombia (America/Bogota)")
+    duracion_min: int = Field(gt=0, description="Minutos")
+    precio: int = Field(gt=0, description="Por persona, en COP. Clase economica.")
+    precio_primera: int | None = Field(None, gt=0, description="Por persona, en COP. Clase primera. Si se omite, igual que economica.")
 
 
 class VueloCancelar(BaseModel):
-    motivo: str | None = Field(None, max_length=300, description="Causa de fuerza mayor; obligatoria si hay tiquetes.")
+    """Cuerpo de `PATCH /admin/vuelos/{id}/cancelar` (HU13, HU26).
+
+    * `causa`: codigo de una causa prefijada (`MotivoCancelacion`); obligatorio si el vuelo tiene tiquetes
+      vendidos o reservados.
+    * `motivo`: detalle libre opcional (maximo 300). Por compatibilidad con el Sprint 2, si no se envia `causa`
+      y `motivo` es el codigo de una causa prefijada, se toma como la causa.
+    """
+
+    causa: MotivoCancelacion | None = Field(None, description="Codigo de la causa prefijada.")
+    motivo: str | None = Field(None, max_length=300, description="Detalle libre opcional.")
+
+
+class PromocionIn(BaseModel):
+    """Cuerpo de `POST /admin/vuelos/{id}/promocion` (HU25)."""
+
+    porcentaje: int = Field(ge=1, le=100, description="Descuento entero de 1 a 100 sobre la tarifa vigente.")
+
+
+class PromocionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    id_vuelo: int
+    porcentaje: int
+    activa: bool
+    creada_en: datetime

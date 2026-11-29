@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { precioParaClase } from '@/features/compra'
 import { useAuth } from './AuthContext'
 
 /**
@@ -6,11 +7,13 @@ import { useAuth } from './AuthContext'
  * y se vacía al cerrar sesión, igual que el token. El backend no guarda carritos: recibe el contenido en POST /compras.
  *
  * Un ítem = un VUELO (un tramo) con sus viajeros:
- *   { vuelo: { id, codigo, origen, destino, salida, llegada, ..., precio }, clase, viajeros: [...], tramo: 'ida' | 'vuelta' }
- * Un trayecto completo (ida y vuelta) son dos ítems independientes (cada uno con su check-in y su silla, SRS 3.2.7 RF10).
+ *   { vuelo: {...}, clase, viajeros: [...], tramo: 'ida' | 'vuelta', vuelo_regreso_id? }
+ * Un trayecto completo se muestra como dos tramos, pero el item de ida guarda `vuelo_regreso_id`;
+ * `api.js` lo envía al backend como un único item `completo`. La silla no se elige: el backend
+ * asigna una libre al azar al confirmar la compra o la reserva.
  */
 const CartContext = createContext(null)
-const KEY = 'at.cart'
+const KEY = 'at.cart.v3'  // v3: sin selección de sillas (descarta carritos v2 con asientos guardados)
 
 const safe = (fn, fallback) => { try { return fn() } catch { return fallback } }
 const read = () => safe(() => {
@@ -19,8 +22,8 @@ const read = () => safe(() => {
 }, [])
 const write = (items) => safe(() => sessionStorage.setItem(KEY, JSON.stringify(items)))
 
-/** Total del carrito: precio del vuelo × cantidad de viajeros (valor único por persona, sin distinción de clase: RF03). */
-export const subtotal = (item) => Number(item.vuelo?.precio ?? 0) * (item.viajeros?.length ?? 0)
+/** Subtotal de un ítem: tarifa de la clase elegida × cantidad de viajeros (D3, RF03). */
+export const subtotal = (item) => precioParaClase(item.vuelo, item.clase) * (item.viajeros?.length ?? 0)
 export const cartTotal = (items) => items.reduce((sum, it) => sum + subtotal(it), 0)
 export const cartCount = (items) => items.reduce((sum, it) => sum + (it.viajeros?.length ?? 0), 0)
 

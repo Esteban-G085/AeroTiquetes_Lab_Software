@@ -1,5 +1,6 @@
-// Reglas de la administración de vuelos (SRS 3.2.1, HU20–HU22) que el front aplica para responder de inmediato.
+// Reglas de la administración de vuelos (SRS 3.2.1, HU12–HU14 y HU20–HU22) que el front aplica para responder de inmediato.
 // El backend (B2) es la autoridad: si rechaza, se muestra su mensaje.
+// Las claves son las del contrato real: `salida_utc`, `costo`, `costo_primera` (ver docs/CONTRATO_VUELOS.md).
 
 /** Estados del vuelo (SRS Vuelos RF11–RF13). "sucedido" = ya llegó su hora de salida; "realizado" = se completó. */
 export const ESTADOS_VUELO = {
@@ -13,12 +14,14 @@ export const estadoVuelo = (e) => ESTADOS_VUELO[e] ?? { label: e, tone: 'neutral
 export const DURACION_MIN = 10        // minutos
 export const DURACION_MAX = 1440      // 24 h
 export const PRECIO_MAX = 100_000_000
-export const MOTIVO_MIN = 10          // caracteres, para la causa de fuerza mayor
 
 const REQUIRED = 'Este campo es obligatorio.'
 
+/** Zona en la que el administrador programa y edita (HU18): hora de Colombia, sea cual sea el aeropuerto de origen. */
+export const ZONA_PROGRAMACION = 'America/Bogota'
+
 /** Fecha (YYYY-MM-DD) y hora (HH:MM) que tiene un instante en una zona horaria IANA. */
-export function partesEnZona(iso, timeZone) {
+export function partesEnZona(iso, timeZone = ZONA_PROGRAMACION) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(new Date(iso))
@@ -26,20 +29,61 @@ export function partesEnZona(iso, timeZone) {
   return { fecha: `${get('year')}-${get('month')}-${get('day')}`, hora: `${get('hour')}:${get('minute')}` }
 }
 
-/** Zona en la que el administrador programa y edita (HU18): hora de Colombia, sea cual sea el aeropuerto de origen. */
-export const ZONA_PROGRAMACION = 'America/Bogota'
+/** Igual que `partesEnZona` en la zona de programación; nombre usado por `VueloForm`. */
+export const fechaHoraColombia = (iso) => (iso ? partesEnZona(iso, ZONA_PROGRAMACION) : null)
 
-/** Valores iniciales del formulario de edición a partir del vuelo de la API. */
-export function valoresDesdeVuelo(v) {
-  const { fecha, hora } = partesEnZona(v.salida, ZONA_PROGRAMACION)
-  return { fecha, hora, origen: v.origen.codigo, destino: v.destino.codigo, duracion_min: String(v.duracion_min), precio: String(v.precio) }
+export const duracionDe = (horas, minutos) => {
+  const h = Number(horas)
+  const m = Number(minutos)
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0)
 }
 
-/** Cuerpo de PUT /admin/vuelos/{id}. La fecha y la hora son las de Colombia, como al programar el vuelo. */
-export const payloadVuelo = (values) => ({
-  fecha: values.fecha, hora: values.hora, origen: values.origen, destino: values.destino,
-  duracion_min: Number(values.duracion_min), precio: Number(values.precio),
-})
+export const horasMinutosDe = (duracionMin) => {
+  const d = Number(duracionMin)
+  if (!Number.isFinite(d) || d <= 0) return { horas: '1', minutos: '30' }
+  return { horas: String(Math.floor(d / 60)), minutos: String(d % 60).padStart(2, '0') }
+}
+
+const salidaDe = (v) => v?.salida_utc ?? v?.salida
+
+/** Valores iniciales del formulario de edición a partir del vuelo de la API, en hora de Colombia. */
+export function valoresDesdeVuelo(v) {
+  const local = fechaHoraColombia(salidaDe(v))
+  const costo = v.costo ?? v.precio
+  const primera = v.costo_primera ?? v.precio_primera ?? costo
+  return {
+    origen: v.origen?.codigo ?? '',
+    destino: v.destino?.codigo ?? '',
+    fecha: local?.fecha ?? '',
+    hora: local?.hora ?? '08:00',
+    ...horasMinutosDe(v.duracion_min),
+    costo: costo == null ? '' : String(costo),
+    costoPrimera: primera == null ? '' : String(primera),
+  }
+}
+
+/**
+ * Cuerpo exacto de `PUT /admin/vuelos/{id}` (HU12): sin `tipo` ni `estado`, con `precio_primera`.
+ * Acepta tanto los nombres del formulario (`horas`, `minutos`, `costo`, `costoPrimera`) como los
+ * del contrato (`duracion_min`, `precio`, `precio_primera`) para tener una sola implementación.
+ */
+export function payloadEditarVuelo(f) {
+  const precio = Number(f.precio ?? f.costo)
+  const primeraRaw = f.precio_primera ?? f.costoPrimera
+  const primera = String(primeraRaw ?? '').trim() === '' ? precio : Number(primeraRaw)
+  return {
+    origen: f.origen,
+    destino: f.destino,
+    fecha: f.fecha,
+    hora: f.hora,
+    duracion_min: f.duracion_min == null ? duracionDe(f.horas, f.minutos) : Number(f.duracion_min),
+    precio,
+    precio_primera: primera,
+  }
+}
+
+/** Alias del contrato F2; apunta a la misma función que usa `VueloForm`. */
+export const payloadVuelo = payloadEditarVuelo
 
 const entero = (v) => /^\d+$/.test(String(v ?? '').trim())
 
@@ -53,47 +97,107 @@ export function validarVuelo(values) {
   if (!values.origen) e.origen = 'Selecciona una opción.'
   if (!values.destino) e.destino = 'Selecciona una opción.'
   else if (values.origen && values.origen === values.destino) e.destino = 'El destino debe ser distinto del origen.'
-  if (!String(values.duracion_min ?? '').trim()) e.duracion_min = REQUIRED
-  else if (!entero(values.duracion_min) || Number(values.duracion_min) < DURACION_MIN || Number(values.duracion_min) > DURACION_MAX) {
+
+  const duracion = values.duracion_min == null ? duracionDe(values.horas, values.minutos) : values.duracion_min
+  if (!String(duracion ?? '').trim()) e.duracion_min = REQUIRED
+  else if (!entero(duracion) || Number(duracion) < DURACION_MIN || Number(duracion) > DURACION_MAX) {
     e.duracion_min = `Escribe minutos enteros entre ${DURACION_MIN} y ${DURACION_MAX}.`
   }
-  if (!String(values.precio ?? '').trim()) e.precio = REQUIRED
-  else if (!entero(values.precio) || Number(values.precio) <= 0) e.precio = 'Escribe un valor entero mayor a 0.'
-  else if (Number(values.precio) > PRECIO_MAX) e.precio = 'El valor máximo es $100.000.000.'
+
+  const precio = values.precio ?? values.costo
+  if (!String(precio ?? '').trim()) e.precio = REQUIRED
+  else if (!entero(precio) || Number(precio) <= 0) e.precio = 'Escribe un valor entero mayor a 0.'
+  else if (Number(precio) > PRECIO_MAX) e.precio = 'El valor máximo es $100.000.000.'
   return e
 }
 
 /**
- * ¿Se puede editar? (HU20) Solo un vuelo que aún no ha sucedido, sin tiquetes vendidos y no realizado.
+ * ¿Se puede editar? (HU20/HU12) Solo un vuelo que aún no ha sucedido, sin tiquetes vendidos y no realizado.
  *  → { puede, motivo }
  */
 export function evaluarEdicion(v, ahora = Date.now()) {
-  if (v.estado === 'cancelado') return { puede: false, motivo: 'Este vuelo está cancelado: ya no se puede editar.' }
-  if (v.estado === 'realizado') return { puede: false, motivo: 'Este vuelo ya fue realizado: no se puede editar.' }
-  if (v.estado === 'sucedido' || Date.parse(v.salida) <= ahora) return { puede: false, motivo: 'Este vuelo ya sucedió: no se puede editar.' }
-  if (Number(v.tiquetes_vendidos) > 0) {
-    return { puede: false, motivo: `Este vuelo ya tiene ${v.tiquetes_vendidos} ${Number(v.tiquetes_vendidos) === 1 ? 'tiquete vendido' : 'tiquetes vendidos'}: no se puede editar.` }
+  const salida = Date.parse(salidaDe(v))
+  if (v.estado === 'cancelado') return { puede: false, motivo: 'Este vuelo está cancelado y no se puede editar.' }
+  if (v.estado === 'realizado') return { puede: false, motivo: 'Este vuelo ya fue realizado y no se puede editar.' }
+  if (v.estado === 'sucedido' || (Number.isFinite(salida) && salida <= ahora)) {
+    return { puede: false, motivo: 'Este vuelo ya sucedió y no se puede editar.' }
+  }
+  const vendidos = Number(v.tiquetes_vendidos ?? 0)
+  if (vendidos > 0) {
+    return { puede: false, motivo: `Este vuelo tiene ${vendidos} ${vendidos === 1 ? 'tiquete vendido' : 'tiquetes vendidos'}: solo se puede consultar.` }
   }
   return { puede: true, motivo: null }
 }
 
 /**
  * ¿Se puede cancelar? (HU21) Un vuelo programado. Si ya tiene tiquetes vendidos, solo con una causa de fuerza mayor
- * registrada por el administrador (`requiereMotivo`). Un vuelo realizado o ya sucedido no se cancela.
- *  → { puede, requiereMotivo, motivo }
+ * registrada por el administrador (`requiereCausa`). Un vuelo realizado o ya sucedido no se cancela.
+ *  → { puede, requiereCausa, motivo }
  */
 export function evaluarCancelacion(v, ahora = Date.now()) {
-  if (v.estado === 'cancelado') return { puede: false, requiereMotivo: false, motivo: 'Este vuelo ya está cancelado.' }
-  if (v.estado === 'realizado') return { puede: false, requiereMotivo: false, motivo: 'Este vuelo ya fue realizado: no se puede cancelar.' }
-  if (v.estado === 'sucedido' || Date.parse(v.salida) <= ahora) return { puede: false, requiereMotivo: false, motivo: 'Este vuelo ya sucedió: no se puede cancelar.' }
-  return { puede: true, requiereMotivo: Number(v.tiquetes_vendidos) > 0, motivo: null }
+  if (v.estado === 'cancelado') return { puede: false, requiereCausa: false, motivo: 'Este vuelo ya está cancelado.' }
+  if (v.estado === 'realizado') return { puede: false, requiereCausa: false, motivo: 'Este vuelo ya fue realizado: no se puede cancelar.' }
+  if (v.estado === 'sucedido' || Date.parse(salidaDe(v)) <= ahora) return { puede: false, requiereCausa: false, motivo: 'Este vuelo ya sucedió: no se puede cancelar.' }
+  return { puede: true, requiereCausa: Number(v.tiquetes_vendidos ?? 0) > 0, motivo: null }
 }
 
-export const validarMotivo = (texto, requerido) => {
-  const t = String(texto ?? '').trim()
-  if (!t) return requerido ? 'Registra la causa de fuerza mayor.' : null
-  if (t.length < MOTIVO_MIN) return `Escribe al menos ${MOTIVO_MIN} caracteres.`
-  if (t.length > 300) return 'Máximo 300 caracteres.'
+/**
+ * Causas de cancelación de un vuelo (HU26): la causa es OBLIGATORIA cuando hay tiquetes vendidos. El valor enviado al backend
+ * es el código (enum `CausaCancelacion` de B2); la etiqueta es solo para mostrar. Es el único lugar donde viven.
+ */
+export const CAUSAS_CANCELACION = [
+  { value: 'clima', label: 'Cierre del aeropuerto por condiciones climáticas' },
+  { value: 'emergencia_medica', label: 'Emergencia médica a bordo' },
+  { value: 'falla_tecnica', label: 'Falla técnica de la aeronave' },
+  { value: 'huelga', label: 'Huelga del personal aeroportuario' },
+  { value: 'restriccion', label: 'Restricción gubernamental o sanitaria' },
+  { value: 'sobreventa', label: 'Sobreventa o reasignación operacional' },
+]
+/** Alias de Sprint 2 (HU13). */
+export const MOTIVOS_CANCELACION = CAUSAS_CANCELACION
+export const DETALLE_MAX = 300
+
+/** Alias de Sprint 2: valida solo la causa. */
+export const validarMotivo = (codigo, requerido) => validarCancelacion({ causa: codigo, detalle: '' }, requerido).causa ?? null
+
+/** Error de la causa (obligatoria con tiquetes vendidos) y del detalle opcional. → { causa?, detalle? } */
+export function validarCancelacion({ causa, detalle }, requiereCausa) {
+  const e = {}
+  if (!causa) { if (requiereCausa) e.causa = 'Selecciona la causa de fuerza mayor.' }
+  else if (!CAUSAS_CANCELACION.some((c) => c.value === causa)) e.causa = 'Selecciona una causa válida.'
+  if (String(detalle ?? '').trim().length > DETALLE_MAX) e.detalle = `Máximo ${DETALLE_MAX} caracteres.`
+  return e
+}
+
+// ── Promociones (HU25, D6) ──
+/** Descuento entero entre 1 y 100. → mensaje o null */
+export function validarPorcentaje(valor) {
+  const t = String(valor ?? '').trim()
+  if (!t) return 'Este campo es obligatorio.'
+  if (!/^\d+$/.test(t)) return 'Escribe un número entero, sin decimales.'
+  const n = Number(t)
+  if (n < 1 || n > 100) return 'El descuento debe estar entre 1 y 100.'
   return null
 }
 
+/** Vista previa del precio con descuento (solo informativa: el backend calcula y redondea). */
+export const precioConDescuento = (precio, porcentaje) => Math.round(Number(precio) * (100 - Number(porcentaje)) / 100)
+
+/** ¿Se puede aplicar promoción? Solo a un vuelo programado que no ha salido (D6: vigente hasta la salida). */
+export function evaluarPromocion(v, ahora = Date.now()) {
+  if (v.estado !== 'programado' || Date.parse(salidaDe(v)) <= ahora) return { puede: false, motivo: 'Solo se aplica promoción a vuelos programados que aún no han salido.' }
+  return { puede: true, motivo: null }
+}
+
+// ── Decisión por pasajero afectado (HU26–HU28, D7) ──
+export const DECISIONES = {
+  pendiente: { label: 'Pendiente', tone: 'warning' },
+  reubicado: { label: 'Reubicado', tone: 'success' },
+  reintegrado: { label: 'Reintegrado', tone: 'success' },
+}
+export const decisionDe = (a) => DECISIONES[a.decision_cancelacion ?? 'pendiente'] ?? { label: a.decision_cancelacion, tone: 'neutral' }
+export const estaPendiente = (a) => (a.decision_cancelacion ?? 'pendiente') === 'pendiente'
+/** El reintegro aplica solo a tiquetes comprados, no a reservas (HU28). */
+export const puedeReintegrar = (a) => estaPendiente(a) && (a.estado == null || a.estado === 'comprado')
+/** Persona del afectado: `viajero` (como en el tiquete) o `pasajero`. */
+export const personaDe = (a) => a.viajero ?? a.pasajero ?? {}

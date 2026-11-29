@@ -17,7 +17,9 @@ from tests.conftest import auth_headers, datos_registro_cliente, login
 
 CAMPOS_VUELO = {
     "id", "codigo", "tipo", "estado", "origen", "destino", "salida_utc", "llegada_utc",
-    "duracion_min", "costo", "cupos_economica", "cupos_primera", "fecha_programacion",
+    "duracion_min", "costo", "costo_primera", "precio_efectivo", "cupos_economica", "cupos_primera",
+    "fecha_programacion", "tiquetes_vendidos",
+    "promocion", "costo_efectivo", "costo_primera_efectivo",  # Sprint 3 (HU25)
 }
 CAMPOS_CIUDAD = {"codigo", "nombre", "pais", "zona_horaria", "es_capital_departamento", "grupo_internacional"}
 FUTUROS = 19  # de los 20 vuelos sembrados, AT-0011 ya sucedio
@@ -63,11 +65,15 @@ def token_cliente(client):
     return login(client, "anagomez", "clavesegura123")
 
 
-def _agregar_vuelo(db, origen: str, destino: str, *, dias: int, estado=EstadoVuelo.PROGRAMADO, costo=100_000):
+def _agregar_vuelo(
+    db, origen: str, destino: str, *, dias: int, estado=EstadoVuelo.PROGRAMADO,
+    costo=100_000, costo_primera=None,
+):
     o, d = service.obtener_ciudad(db, origen), service.obtener_ciudad(db, destino)
     vuelo = service.crear_vuelo(
         db, origen=o, destino=d, tipo=service.tipo_entre(o, d), estado=estado,
-        salida_utc=datetime.now(timezone.utc) + timedelta(days=dias), duracion_min=60, costo=costo,
+        salida_utc=datetime.now(timezone.utc) + timedelta(days=dias), duracion_min=60,
+        costo=costo, costo_primera=costo_primera,
     )
     db.commit()
     return vuelo
@@ -180,6 +186,33 @@ def test_busqueda_orden_por_defecto_es_salida_ascendente(client, vuelos):
 def test_busqueda_ordena_por_precio_y_duracion(client, vuelos, orden, campo, descendente):
     valores = [v[campo] for v in client.get("/vuelos", params={"orden": orden}).json()["items"]]
     assert valores == sorted(valores, reverse=descendente)
+
+
+def test_clase_primera_usa_costo_primera_en_filtros_orden_y_respuesta(client, db_session):
+    economica_barata = _agregar_vuelo(
+        db_session, "BOG", "MDE", dias=2, costo=100_000, costo_primera=900_000
+    )
+    economica_cara = _agregar_vuelo(
+        db_session, "BOG", "CLO", dias=3, costo=800_000, costo_primera=200_000
+    )
+
+    sin_clase = client.get("/vuelos", params={"orden": "precio_asc"}).json()["items"]
+    assert [v["id"] for v in sin_clase] == [economica_barata.id, economica_cara.id]
+    assert [v["precio_efectivo"] for v in sin_clase] == [100_000, 800_000]
+
+    con_primera = client.get("/vuelos", params={"clase": "primera", "orden": "precio_asc"}).json()
+    # La clase NO oculta vuelos (D13), pero cambia la tarifa por la que se ordena y se cobra.
+    assert [v["id"] for v in con_primera["items"]] == [economica_cara.id, economica_barata.id]
+    assert [v["precio_efectivo"] for v in con_primera["items"]] == [200_000, 900_000]
+    assert all(v["costo"] != v["precio_efectivo"] for v in con_primera["items"])
+
+    rango_primera = client.get(
+        "/vuelos", params={"clase": "primera", "precioMin": 150_000, "precioMax": 300_000}
+    ).json()["items"]
+    assert [v["id"] for v in rango_primera] == [economica_cara.id]
+
+    # El mismo rango con tarifa economica no coincide con ninguno de los dos vuelos.
+    assert client.get("/vuelos", params={"precioMin": 150_000, "precioMax": 300_000}).json()["items"] == []
 
 
 def test_busqueda_combina_criterios(client, vuelos):
@@ -383,7 +416,7 @@ def test_admin_pagina_la_lista(client, token_admin, vuelos, monkeypatch):
 def test_admin_consulta_el_detalle_y_el_404(client, token_admin, vuelos):
     cab = auth_headers(token_admin)
     ok = client.get("/admin/vuelos/3", headers=cab)
-    assert ok.status_code == 200 and set(ok.json()) == CAMPOS_VUELO | {"tiquetes_vendidos"}  # el panel suma cuantos tiquetes tiene
+    assert ok.status_code == 200 and set(ok.json()) == CAMPOS_VUELO
     no = client.get("/admin/vuelos/9999", headers=cab)
     assert no.status_code == 404 and no.json()["error"]["code"] == "vuelo_no_encontrado"
 
@@ -411,7 +444,7 @@ def test_programar_vuelo_nacional_lo_guarda_con_lo_que_genera_el_sistema(client,
 def test_el_vuelo_programado_queda_guardado_y_se_puede_buscar(client, token_admin):
     creado = _post(client, token_admin).json()
     cab = auth_headers(token_admin)
-    assert client.get(f"/admin/vuelos/{creado['id']}", headers=cab).json() == {**creado, "tiquetes_vendidos": 0}
+    assert client.get(f"/admin/vuelos/{creado['id']}", headers=cab).json() == creado
     assert client.get(f"/vuelos/{creado['id']}").json() == creado
     assert creado["codigo"] in _codigos(client.get("/vuelos", params={"origen": "BOG", "destino": "MDE"}))
     assert creado["codigo"] in _codigos(client.get("/admin/vuelos", headers=cab))

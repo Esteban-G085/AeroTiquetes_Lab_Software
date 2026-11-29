@@ -20,9 +20,23 @@ Decisiones a tener en cuenta:
   en la Iteracion 2; `cupos_*` guardan la disponibilidad actual por clase (D4).
 """
 import enum
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, CheckConstraint, Date, Enum, ForeignKey, Integer, String, false, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    false,
+    func,
+    text,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -61,6 +75,11 @@ CUPOS_POR_TIPO: dict[TipoVuelo, tuple[int, int]] = {
 }
 
 
+def aplicar_descuento(precio: int, porcentaje: int) -> int:
+    """Precio con descuento, en pesos enteros (redondea medio hacia arriba). 100 % -> 0."""
+    return (precio * (100 - porcentaje) + 50) // 100
+
+
 def codigo_para(id_vuelo: int) -> str:
     """Codigo consecutivo visible: AT-0001, AT-0002, ... (D3)."""
     return f"AT-{id_vuelo:04d}"
@@ -73,12 +92,22 @@ class Ciudad(Base):
     codigo: Mapped[str] = mapped_column(String(3), unique=True, nullable=False)
     nombre: Mapped[str] = mapped_column(String(100), nullable=False)
     pais: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Ubicacion de facturacion: la ciudad pertenece a un departamento (o region del exterior).
+    #nullable=True para no romper las 37 ciudades ya existentes; el backfill las completa.
+    id_departamento: Mapped[int | None] = mapped_column(
+        ForeignKey("departamento.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     zona_horaria: Mapped[str] = mapped_column(String(64), nullable=False)  # IANA, ej. America/Bogota
     es_capital_departamento: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
     grupo_internacional: Mapped[GrupoInternacional | None] = mapped_column(
         Enum(GrupoInternacional, name="grupo_internacional"), nullable=True
+    )
+    # Ciudades que solo existen para la direccion de facturacion: no deben
+    # aparecer en los selects de origen/destino de vuelos.
+    solo_facturacion: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
     )
 
     def __repr__(self) -> str:  # pragma: no cover
@@ -92,6 +121,7 @@ class Vuelo(Base):
         CheckConstraint("duracion_min > 0", name="ck_vuelo_duracion_positiva"),
         CheckConstraint("costo > 0", name="ck_vuelo_costo_positivo"),
         CheckConstraint("cupos_primera >= 0 AND cupos_economica >= 0", name="ck_vuelo_cupos_no_negativos"),
+        CheckConstraint("costo_primera >= 0", name="ck_vuelo_costo_primera_no_negativo"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -106,7 +136,8 @@ class Vuelo(Base):
     duracion_min: Mapped[int] = mapped_column(Integer, nullable=False)
     llegada_utc: Mapped[datetime] = mapped_column(FechaUTC, nullable=False)  # salida + duracion (D15)
 
-    costo: Mapped[int] = mapped_column(Integer, nullable=False)  # COP por persona; igual para todas las clases
+    costo: Mapped[int] = mapped_column(Integer, nullable=False)  # COP por persona, clase economica
+    costo_primera: Mapped[int] = mapped_column(Integer, nullable=False)  # COP por persona, clase primera
     estado: Mapped[EstadoVuelo] = mapped_column(
         Enum(EstadoVuelo, name="estado_vuelo"), nullable=False, default=EstadoVuelo.PROGRAMADO
     )
@@ -120,9 +151,69 @@ class Vuelo(Base):
 
     origen: Mapped[Ciudad] = relationship(foreign_keys=[id_origen], lazy="joined")
     destino: Mapped[Ciudad] = relationship(foreign_keys=[id_destino], lazy="joined")
+    promociones: Mapped[list["Promocion"]] = relationship(
+        lazy="selectin", order_by="Promocion.id", passive_deletes=True
+    )
+
+    # ---- Promocion (Sprint 3, HU25 / D6): no modifica `costo`, solo el precio que se cobra ----
+    def porcentaje_promocion(self, ahora: datetime | None = None) -> int:
+        """Descuento vigente (0 si no hay): una promocion activa vale hasta la salida del vuelo."""
+        ahora = ahora or datetime.now(timezone.utc)
+        if self.salida_utc is None or self.salida_utc <= ahora:
+            return 0
+        return next((p.porcentaje for p in self.promociones if p.activa), 0)
+
+    def tarifa_efectiva(self, primera: bool, ahora: datetime | None = None) -> int:
+        """Lo que se cobra hoy por persona en la clase indicada (tarifa con descuento si hay promocion)."""
+        base = self.costo_primera if primera else self.costo
+        return aplicar_descuento(base, self.porcentaje_promocion(ahora))
+
+    @property
+    def promocion(self) -> dict | None:
+        porcentaje = self.porcentaje_promocion()
+        return {"porcentaje": porcentaje} if porcentaje else None
+
+    @property
+    def costo_efectivo(self) -> int:
+        return self.tarifa_efectiva(False)
+
+    @property
+    def costo_primera_efectivo(self) -> int:
+        return self.tarifa_efectiva(True)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Vuelo {self.codigo} {self.estado}>"
+
+
+class Promocion(Base):
+    """Descuento porcentual sobre un vuelo programado (HU25, Sprint 3).
+
+    Una sola promocion ACTIVA por vuelo (indice unico parcial): al aplicar otra, la anterior pasa a
+    `activa = False` sin borrarse. Vale hasta `vuelo.salida_utc`; no toca `vuelo.costo` ni los tiquetes ya
+    vendidos (el tiquete guarda lo que se pago en `tiquete.precio`).
+    """
+
+    __tablename__ = "promocion"
+    __table_args__ = (
+        CheckConstraint("porcentaje >= 1 AND porcentaje <= 100", name="ck_promocion_porcentaje"),
+        Index(
+            "uq_promocion_vuelo_activa",
+            "id_vuelo",
+            unique=True,
+            postgresql_where=text("activa"),
+            sqlite_where=text("activa"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_vuelo: Mapped[int] = mapped_column(ForeignKey("vuelo.id", ondelete="CASCADE"), nullable=False, index=True)
+    # NULL si el administrador se elimina (HU23), igual que `vuelo.id_administrador`.
+    id_administrador: Mapped[int | None] = mapped_column(
+        ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True
+    )
+    porcentaje: Mapped[int] = mapped_column(Integer, nullable=False)
+    creada_en: Mapped[datetime] = mapped_column(FechaUTC, nullable=False, server_default=func.now())
+    activa: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
 
 
 class Busqueda(Base):
@@ -144,3 +235,55 @@ class Busqueda(Base):
 
     origen: Mapped[Ciudad | None] = relationship(foreign_keys=[id_origen], lazy="joined")
     destino: Mapped[Ciudad | None] = relationship(foreign_keys=[id_destino], lazy="joined")
+
+
+class ClaseAsiento(str, enum.Enum):
+    ECONOMICA = "economica"
+    PRIMERA = "primera"
+
+
+class EstadoAsiento(str, enum.Enum):
+    DISPONIBLE = "disponible"
+    OCUPADO = "ocupado"
+    BLOQUEADO = "bloqueado"
+
+
+class Asiento(Base):
+    """Asiento individual de un vuelo. El cliente elige su silla al comprar/reservar."""
+
+    __tablename__ = "asiento"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_vuelo: Mapped[int] = mapped_column(
+        ForeignKey("vuelo.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    numero: Mapped[str] = mapped_column(String(5), nullable=False)  # ej. "12A", "05F"
+    fila: Mapped[int] = mapped_column(Integer, nullable=False)
+    columna: Mapped[str] = mapped_column(String(1), nullable=False)  # "A", "B", ...
+    clase: Mapped[ClaseAsiento] = mapped_column(
+        Enum(ClaseAsiento, name="clase_asiento"), nullable=False
+    )
+    estado: Mapped[EstadoAsiento] = mapped_column(
+        Enum(EstadoAsiento, name="estado_asiento"),
+        nullable=False,
+        default=EstadoAsiento.DISPONIBLE,
+        server_default="disponible",
+        index=True,
+    )
+    id_tiquete: Mapped[int | None] = mapped_column(
+        ForeignKey("tiquete.id", ondelete="SET NULL"), nullable=True
+    )
+
+    vuelo: Mapped["Vuelo"] = relationship(
+        foreign_keys=[id_vuelo], lazy="joined"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "fila > 0", name="ck_asiento_fila_positiva"
+        ),
+        UniqueConstraint("id_vuelo", "numero", name="uq_asiento_vuelo_numero"),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Asiento {self.numero} {self.clase.value} {self.estado.value}>"

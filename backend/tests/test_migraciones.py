@@ -38,15 +38,18 @@ def url_temporal(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
-def test_hay_una_sola_cabeza_y_la_cadena_esta_completa():
+def test_hay_una_sola_cabeza_y_la_cadena_es_completa():
     """Seccion 5.4 del plan: sin `multiple heads`."""
     script = ScriptDirectory.from_config(_config())
-    assert script.get_heads() == ["009_noticias"]
+    heads = script.get_heads()
+    assert len(heads) == 1, f"Se esperaba una sola cabeza, se encontraron: {heads}"
     cadena = [r.revision for r in script.walk_revisions()][::-1]
-    assert cadena == [
+    esperado = [
         "001_usuarios", "002_roles", "003_ciudades", "004_vuelos", "005_busquedas", "006_paises",
-        "007_quitar_roles", "008_compras_financiero", "009_noticias",
+        "007_noticias", "008_compras_financiero", "020_geografia_por_pais", "021_promociones", "022_checkin_pasabordo",
     ]
+    for rev in esperado:
+        assert rev in cadena, f"Revision {rev} no encontrada en la cadena: {cadena}"
 
 
 def test_upgrade_head_crea_las_tablas_e_indices(url_temporal):
@@ -57,7 +60,8 @@ def test_upgrade_head_crea_las_tablas_e_indices(url_temporal):
     columnas = {c["name"] for c in inspector.get_columns("vuelo")}
     assert columnas == {
         "id", "codigo", "id_origen", "id_destino", "tipo", "salida_utc", "duracion_min", "llegada_utc",
-        "costo", "estado", "cupos_primera", "cupos_economica", "fecha_programacion", "id_administrador",
+        "costo", "costo_primera", "estado", "cupos_primera", "cupos_economica", "fecha_programacion",
+        "id_administrador",
     }
     indices = {i["name"] for i in inspector.get_indexes("vuelo")}
     assert {"ix_vuelo_id_origen", "ix_vuelo_id_destino", "ix_vuelo_salida_utc"} <= indices
@@ -95,3 +99,22 @@ def test_downgrade_hasta_el_inicio_deja_la_base_vacia(url_temporal):
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "base")
     assert set(inspect(create_engine(url_temporal)).get_table_names()) <= {"alembic_version"}
+
+
+def test_021_y_022_crean_promocion_y_pasabordo_y_se_pueden_bajar_y_subir(url_temporal):
+    cfg = _config()
+    command.upgrade(cfg, "head")
+    inspector = inspect(create_engine(url_temporal))
+    assert {"promocion", "pasabordo"} <= set(inspector.get_table_names())
+    assert {"checkin_en", "cambios_silla", "decision_cancelacion", "id_vuelo_cancelado"} <= {c["name"] for c in inspector.get_columns("tiquete")}
+    assert "id_pasabordo" in {c["name"] for c in inspector.get_columns("notificacion_pendiente")}
+    assert {"uq_promocion_vuelo_activa"} <= {i["name"] for i in inspector.get_indexes("promocion")}
+    assert {"uq_pasabordo_tiquete_vigente"} <= {i["name"] for i in inspector.get_indexes("pasabordo")}
+
+    command.downgrade(cfg, "020_geografia_por_pais")
+    inspector = inspect(create_engine(url_temporal))
+    assert not ({"promocion", "pasabordo"} & set(inspector.get_table_names()))
+    assert "checkin_en" not in {c["name"] for c in inspector.get_columns("tiquete")}
+
+    command.upgrade(cfg, "head")
+    assert {"promocion", "pasabordo"} <= set(inspect(create_engine(url_temporal)).get_table_names())

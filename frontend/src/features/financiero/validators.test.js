@@ -1,4 +1,6 @@
-import { parseMonto, validarMonto, validarTarjeta, vencimientoVigente, normalizarVencimiento } from './validators'
+import {
+  parseMonto, validarMonto, validarTarjeta, vencimientoVigente, normalizarVencimiento, validarLuhn,
+} from './validators'
 
 const AHORA = new Date('2026-11-06T12:00:00')
 const tarjeta = (extra = {}) => ({ tipo: 'credito', numero: '4111 1111 1111 1111', titular: 'María José Gómez', vencimiento: '12/29', codigo: '123', ...extra })
@@ -8,10 +10,9 @@ describe('montos de la billetera', () => {
     expect(parseMonto('1.500.000')).toBe(1500000)
     expect(Number.isNaN(parseMonto('abc'))).toBe(true)
   })
-  it('agregar saldo exige un monto mayor a 0 y establecer saldo acepta 0', () => {
+  it('recargar exige un monto mayor a 0 (no se puede fijar el saldo en 0)', () => {
     expect(validarMonto('')).toMatch(/obligatorio/)
     expect(validarMonto('0')).toMatch(/mayor a 0/)
-    expect(validarMonto('0', { permitirCero: true })).toBeNull()
     expect(validarMonto('50000')).toBeNull()
   })
   it('limita el monto por operación', () => {
@@ -31,6 +32,13 @@ describe('tarjetas (SRS 3.2.6 RF04–RF08)', () => {
     expect(e.numero).toBeTruthy()
     expect(e.codigo).toBeTruthy()
     expect(e.tipo).toBeTruthy()
+  })
+  it('el número debe pasar la verificación de Luhn', () => {
+    expect(validarLuhn('4111 1111 1111 1111')).toBe(true)
+    expect(validarLuhn('5500000000000004')).toBe(true)
+    expect(validarLuhn('4111111111111234')).toBe(false)
+    expect(validarLuhn('1234')).toBe(false)
+    expect(validarTarjeta(tarjeta({ numero: '4111111111111234' }), AHORA).numero).toMatch(/Luhn/)
   })
   it('el mes de vencimiento actual todavía es válido; uno anterior no', () => {
     expect(vencimientoVigente('11/26', AHORA)).toBe(true)

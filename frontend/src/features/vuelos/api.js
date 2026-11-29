@@ -1,14 +1,10 @@
 import { http } from '@/services/http'
+import { adaptarAlternativa } from './adaptadores'
 
-// Cliente de API del módulo Administración de vuelos (HU18, HU19). Contrato con B2:
-// docs/CONTRATO_VUELOS.md
-//   GET  /admin/vuelos?estado&origen&destino&pagina   → { total, items }
-//   POST /admin/vuelos  { tipo, origen, destino, fecha, hora, duracion, costo }
-//   GET  /admin/vuelos/{id}
-//   PUT  /admin/vuelos/{id}            (HU12, editar)
-//   PATCH /admin/vuelos/{id}/cancelar  (HU13, cancelar)
-//   GET  /admin/vuelos/realizados      (HU14)
-// El backend genera el código consecutivo, la hora de llegada y los cupos por clase (D3, D4).
+// Cliente de API de Administración de vuelos: Sprint 2 (editar, cancelar, realizados) y Sprint 3 (promoción, afectados, reubicar, reintegrar).
+// Contrato: docs/CONTRATO_SPRINT2.md §5 y docs/CONTRATO_SPRINT3.md §4–§5. Los errores de campo (`ApiError.fields`) usan los mismos nombres del formulario.
+
+const asList = (data) => (Array.isArray(data) ? data : data?.items ?? [])
 
 const sinVaciar = (obj) =>
   Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== '' && v !== null && v !== undefined))
@@ -18,6 +14,12 @@ export async function listarVuelos(filtros = {}) {
   const { data } = await http.get('/admin/vuelos', { params: sinVaciar(filtros) })
   const items = Array.isArray(data) ? data : data?.items ?? []
   return { total: Number(data?.total ?? items.length), items }
+}
+
+/** HU19 — Catálogo de ciudades para los filtros del panel. */
+export async function listarCiudades() {
+  const { data } = await http.get('/ciudades')
+  return Array.isArray(data) ? data : data?.items ?? []
 }
 
 /** HU18 — Programar un vuelo. Devuelve el vuelo creado (con `id` y `codigo`). */
@@ -32,58 +34,76 @@ export async function obtenerVueloAdmin(id) {
   return data
 }
 
-// ───────────── Gestión del vuelo (HU12, HU13, HU14) ─────────────
-// Las pantallas de editar, cancelar y realizados (F1) trabajan con la forma `{ salida, precio, origen: { ciudad, codigo }, … }`;
-// el backend responde `{ salida_utc, costo, origen: { nombre, codigo, zona_horaria }, … }`. Aquí se traduce, en un solo lugar.
+/** Alias del contrato F2: `obtenerVuelo` == `obtenerVueloAdmin`. */
+export const obtenerVuelo = obtenerVueloAdmin
 
-/** Vuelo del backend → vuelo con la forma que usan las pantallas de gestión. */
-export function adaptarVueloAdmin(v) {
-  return {
-    id: v.id,
-    codigo: v.codigo,
-    tipo: v.tipo,
-    estado: v.estado,
-    origen: { ciudad: v.origen?.nombre, codigo: v.origen?.codigo },
-    destino: { ciudad: v.destino?.nombre, codigo: v.destino?.codigo },
-    salida: v.salida_utc,
-    llegada: v.llegada_utc,
-    salida_zona: v.origen?.zona_horaria,
-    llegada_zona: v.destino?.zona_horaria,
-    duracion_min: v.duracion_min,
-    precio: v.costo,
-    moneda: 'COP',
-    tiquetes_vendidos: v.tiquetes_vendidos ?? 0,
-  }
+/** HU12 — Editar un vuelo programado. Devuelve el vuelo actualizado. */
+export async function actualizarVuelo(id, payload) {
+  const { data } = await http.put(`/admin/vuelos/${encodeURIComponent(id)}`, payload)
+  return data
 }
 
-/** GET /admin/vuelos/{id} → vuelo adaptado (con `tiquetes_vendidos`). */
-export async function obtenerVuelo(id) {
-  return adaptarVueloAdmin(await obtenerVueloAdmin(id))
+/** Alias del contrato F2: `editarVuelo` == `actualizarVuelo`. */
+export const editarVuelo = actualizarVuelo
+
+/**
+ * PATCH /admin/vuelos/{id}/cancelar { causa?, motivo? } → { vuelo, afectados: AfectadoOut[] } (B2-18, HU26, D7).
+ * Ya NO reintegra automáticamente: deja cada tiquete vendido con `decision_cancelacion = 'pendiente'`.
+ * `causa` (código) es obligatoria si hay tiquetes vendidos; `motivo` es un detalle libre opcional.
+ */
+export async function cancelarVuelo(id, { causa, detalle } = {}) {
+  const body = {}
+  if (causa) body.causa = causa
+  if (detalle && detalle.trim()) body.motivo = detalle.trim()
+  const { data } = await http.patch(`/admin/vuelos/${encodeURIComponent(id)}/cancelar`, body)
+  return { vuelo: data?.vuelo ?? data, afectados: data?.afectados ?? [] } // `vuelo` es el VueloOut crudo del backend
 }
 
-/** GET /ciudades → [{ codigo, ciudad }] para los selects del formulario de edición. */
-export async function listarCiudades() {
-  const { data } = await http.get('/ciudades')
-  return (Array.isArray(data) ? data : data?.items ?? []).map((c) => ({ codigo: c.codigo, ciudad: c.nombre }))
+/** GET /admin/vuelos/{id}/afectados → AfectadoOut[]. Sirve para reabrir la lista después de cancelar (respuesta B1: sí existe). */
+export async function listarAfectados(id) {
+  const { data } = await http.get(`/admin/vuelos/${encodeURIComponent(id)}/afectados`)
+  return asList(data)
 }
 
-/** PUT /admin/vuelos/{id}. `fecha` y `hora` son las de Colombia, igual que al programar el vuelo. */
-export async function editarVuelo(id, values) {
-  const { data } = await http.put(`/admin/vuelos/${encodeURIComponent(id)}`, {
-    fecha: values.fecha, hora: values.hora, origen: values.origen, destino: values.destino,
-    duracion_min: Number(values.duracion_min), precio: Number(values.precio),
-  })
-  return adaptarVueloAdmin(data)
+/** GET /admin/vuelos/{id}/alternativas?tiquete_id= → AlternativaOut[] (B2-19): mismo destino, mismo precio pagado, cupo y salida futura. */
+export async function listarAlternativas(id, tiqueteId) {
+  const { data } = await http.get(`/admin/vuelos/${encodeURIComponent(id)}/alternativas`, { params: { tiquete_id: tiqueteId } })
+  // AlternativaOut → forma de la pantalla (ciudad, salida, salida_zona)
+  return asList(data).map(adaptarAlternativa)
 }
 
-/** PATCH /admin/vuelos/{id}/cancelar. Con tiquetes vendidos hace falta `motivo` (fuerza mayor); reintegra a los clientes. */
-export async function cancelarVuelo(id, motivo = '') {
-  const { data } = await http.patch(`/admin/vuelos/${encodeURIComponent(id)}/cancelar`, { motivo: motivo.trim() || null })
-  return adaptarVueloAdmin(data)
+/** POST /admin/tiquetes/{id}/reubicar { id_vuelo } (B1-24, HU27). Conserva código y clase; anula el pasabordo; envía correo. */
+export async function reubicarTiquete(tiqueteId, idVuelo) {
+  const { data } = await http.post(`/admin/tiquetes/${encodeURIComponent(tiqueteId)}/reubicar`, { id_vuelo: idVuelo })
+  return data
 }
 
-/** GET /admin/vuelos/realizados → vuelos `sucedido` y `realizado`, el más reciente primero. */
+/** POST /admin/tiquetes/{id}/reintegrar (B1-24, HU28). Acredita el valor pagado a la billetera, una sola vez. */
+export async function reintegrarTiquete(tiqueteId) {
+  const { data } = await http.post(`/admin/tiquetes/${encodeURIComponent(tiqueteId)}/reintegrar`)
+  return data
+}
+
+/** POST /admin/vuelos/{id}/promocion { porcentaje } → PromocionOut (B2-17, HU25). Reemplaza la promoción activa anterior. */
+export async function aplicarPromocion(id, porcentaje) {
+  const { data } = await http.post(`/admin/vuelos/${encodeURIComponent(id)}/promocion`, { porcentaje: Number(porcentaje) })
+  return data
+}
+
+/** DELETE /admin/vuelos/{id}/promocion — desactiva la promoción activa (no la borra). */
+export async function desactivarPromocion(id) {
+  await http.delete(`/admin/vuelos/${encodeURIComponent(id)}/promocion`)
+}
+
+/** GET /admin/vuelos/realizados → vuelos con estado `sucedido` o `realizado` (B2-14). */
 export async function listarVuelosRealizados() {
   const { data } = await http.get('/admin/vuelos/realizados')
-  return (Array.isArray(data) ? data : data?.items ?? []).map(adaptarVueloAdmin)
+  const items = Array.isArray(data) ? data : data?.items ?? []
+  return { total: Number(data?.total ?? items.length), items }
+}
+
+/** HU13 — Obtener los asientos individuales de un vuelo con su estado. */
+export async function obtenerAsientosVuelo(id) {
+  const { data } = await http.get(`/admin/vuelos/${encodeURIComponent(id)}/asientos`)
+  return Array.isArray(data) ? data : []
 }

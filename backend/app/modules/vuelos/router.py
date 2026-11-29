@@ -1,29 +1,30 @@
 """
 Ciudades y administracion de vuelos (HU5 catalogo, HU18 y HU19).
 
-Lectura (B2-06, B2-07) y programacion de vuelos (B2-05) sobre la base de datos.
+Lectura (B2-06, B2-07) y programacion (B2-05) sobre la base de datos.
 
 Contrato: `frontend/docs/CONTRATO_VUELOS.md`.
 """
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, status
 
 from app.core.deps import DbSession, require_roles
 from app.core.errors import AppError
-from app.modules.noticias import service as noticias
+from app.modules.tiquetes.schemas import CancelacionVueloOut, afectado_de
 from app.modules.vuelos import service
 from app.modules.vuelos.models import EstadoVuelo
 from app.modules.vuelos.schemas import (
+    AsientoOut,
     CiudadOut,
     ListaCiudades,
-    ListaVuelosAdmin,
-    PaginaVuelosAdmin,
+    PaginaVuelos,
+    PromocionIn,
+    PromocionOut,
     UsoCiudad,
-    VueloAdminOut,
     VueloCancelar,
     VueloCrear,
     VueloEditar,
     VueloOut,
-    vuelo_admin,
+    vuelo_con_tiquetes_vendidos,
 )
 
 router = APIRouter()
@@ -52,7 +53,7 @@ def listar_ciudades(db: DbSession, uso: UsoCiudad | None = None):
 # ---------------------------------------------------------------------------
 @router.get(
     "/admin/vuelos",
-    response_model=PaginaVuelosAdmin,
+    response_model=PaginaVuelos,
     tags=["Administracion de vuelos"],
     dependencies=[_SOLO_ADMIN],
 )
@@ -68,40 +69,140 @@ def listar_vuelos_admin(
     Filtros opcionales: `estado`, `origen`, `destino`.
     """
     total, vuelos = service.listar_vuelos_admin(db, estado=estado, origen=origen, destino=destino, pagina=pagina)
-    vendidos = service.tiquetes_vendidos(db, [v.id for v in vuelos])
-    return PaginaVuelosAdmin(
-        total=total, pagina=pagina, tamano=service.TAMANO_PAGINA,
-        items=[vuelo_admin(v, vendidos[v.id]) for v in vuelos],
-    )
+    ids = [v.id for v in vuelos]
+    conteo = service.contar_tiquetes_vendidos(db, ids)
+    items = [vuelo_con_tiquetes_vendidos(v, conteo.get(v.id, 0)) for v in vuelos]
+    return PaginaVuelos(total=total, pagina=pagina, tamano=service.TAMANO_PAGINA, items=items)
 
 
 @router.get(
     "/admin/vuelos/realizados",
-    response_model=ListaVuelosAdmin,
+    response_model=PaginaVuelos,
     tags=["Administracion de vuelos"],
     dependencies=[_SOLO_ADMIN],
 )
-def listar_vuelos_realizados(db: DbSession):
-    """Historico (HU14): vuelos `sucedido` y `realizado`, el mas reciente primero, con `tiquetes_vendidos`.
+def listar_vuelos_realizados(
+    db: DbSession,
+    estado: EstadoVuelo | None = Query(None, description="`sucedido` o `realizado`; sin valor, ambos"),
+    origen: str | None = Query(None, description="Codigo de ciudad, ej. BOG"),
+    destino: str | None = Query(None, description="Codigo de ciudad, ej. MDE"),
+    pagina: int = Query(1, ge=1),
+):
+    """Vuelos realizados (HU14): los que estan en estado `sucedido` o `realizado`, el mas reciente primero.
 
-    El paso a `sucedido` (llego la hora de salida) y a `realizado` (aterrizo) es automatico (HU22)."""
-    vuelos = service.listar_realizados(db)
-    vendidos = service.tiquetes_vendidos(db, [v.id for v in vuelos])
-    return ListaVuelosAdmin(total=len(vuelos), items=[vuelo_admin(v, vendidos[v.id]) for v in vuelos])
+    Antes de listar se actualizan los estados por el paso del tiempo (`programado` -> `sucedido` ->
+    `realizado`). No se marcan a mano: `PUT /admin/vuelos/{id}` solo edita datos y `PATCH .../cancelar`
+    solo cancela; `sucedido`/`realizado` los decide el backend por la hora (HU14).
+    """
+    if estado is not None and estado not in (EstadoVuelo.SUCEDIDO, EstadoVuelo.REALIZADO):
+        raise AppError(
+            "Los datos enviados no son validos.",
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="validacion",
+            fields={"query.estado": "Solo se permite `sucedido` o `realizado`."},
+        )
+    service.sincronizar_estados(db)
+    total, vuelos = service.listar_vuelos_realizados(db, estado=estado, origen=origen, destino=destino, pagina=pagina)
+    ids = [v.id for v in vuelos]
+    conteo = service.contar_tiquetes_vendidos(db, ids)
+    items = [vuelo_con_tiquetes_vendidos(v, conteo.get(v.id, 0)) for v in vuelos]
+    return PaginaVuelos(total=total, pagina=pagina, tamano=service.TAMANO_PAGINA, items=items)
 
 
 @router.get(
     "/admin/vuelos/{id}",
-    response_model=VueloAdminOut,
+    response_model=VueloOut,
     tags=["Administracion de vuelos"],
     dependencies=[_SOLO_ADMIN],
 )
 def consultar_vuelo_admin(id: int, db: DbSession):
-    """Detalle de solo lectura de un vuelo (HU19), con `tiquetes_vendidos`. 404 si no existe."""
+    """Detalle de solo lectura de un vuelo (HU19). 404 si no existe."""
     vuelo = service.consultar_vuelo(db, id)
     if vuelo is None:
         raise AppError("El vuelo no existe.", status_code=status.HTTP_404_NOT_FOUND, code="vuelo_no_encontrado")
-    return vuelo_admin(vuelo, service.tiquetes_vendidos(db, [vuelo.id])[vuelo.id])
+    conteo = service.contar_tiquetes_vendidos(db, [vuelo.id])
+    return vuelo_con_tiquetes_vendidos(vuelo, conteo.get(vuelo.id, 0))
+
+
+@router.get(
+    "/admin/vuelos/{id}/asientos",
+    response_model=list[AsientoOut],
+    tags=["Administracion de vuelos"],
+    dependencies=[Depends(require_roles("cliente", "administrador"))],
+)
+def listar_asientos_vuelo(id: int, db: DbSession):
+    """Lista los asientos individuales de un vuelo con su estado (disponible/ocupado)."""
+    vuelo = service.consultar_vuelo(db, id)
+    if vuelo is None:
+        raise AppError("El vuelo no existe.", status_code=status.HTTP_404_NOT_FOUND, code="vuelo_no_encontrado")
+    return service.obtener_asientos_vuelo(db, id)
+
+
+@router.put(
+    "/admin/vuelos/{id}",
+    response_model=VueloOut,
+    tags=["Administracion de vuelos"],
+    dependencies=[_SOLO_ADMIN],
+)
+def editar_vuelo(id: int, datos: VueloEditar, db: DbSession):
+    """Edita un vuelo (HU12): fecha, hora (de Colombia), origen, destino, duracion y costo.
+
+    * Solo se editan los vuelos `programado` (409 `vuelo_no_editable`).
+    * Mismas reglas que al programar (422 `validacion` con `error.fields`). El tipo se deduce de las ciudades.
+    * El `estado` NO se puede cambiar aqui: se usa `PATCH /admin/vuelos/{id}/cancelar` (HU13) o el
+      paso automatico a sucedido/realizado por el tiempo (HU14).
+    * El codigo no cambia; la llegada se recalcula.
+    """
+    vuelo = service.editar_vuelo(db, id, datos)
+    conteo = service.contar_tiquetes_vendidos(db, [vuelo.id])
+    return vuelo_con_tiquetes_vendidos(vuelo, conteo.get(vuelo.id, 0))
+
+
+@router.patch(
+    "/admin/vuelos/{id}/cancelar",
+    response_model=CancelacionVueloOut,
+    tags=["Administracion de vuelos"],
+    dependencies=[_SOLO_ADMIN],
+)
+def cancelar_vuelo(id: int, db: DbSession, datos: VueloCancelar = Body(default=VueloCancelar())):
+    """Cancela un vuelo `programado` (HU13, HU26): pasa a `cancelado` y devuelve `{ vuelo, afectados }`.
+
+    NO reintegra automaticamente (D7): cada tiquete vendido o reservado queda con `decision_cancelacion =
+    pendiente` y el administrador lo reubica o reintegra uno por uno (`POST /admin/tiquetes/{id}/reubicar` o
+    `/reintegrar`). Si hay tiquetes vendidos, `causa` es obligatoria (codigo de `MotivoCancelacion`). 404 si no
+    existe; 409 si ya esta cancelado o ya salio; 422 si falta la causa o no es valida.
+    """
+    from app.modules.tiquetes import service as tiquetes_service
+
+    vuelo = service.cancelar_vuelo(db, id, datos.causa, datos.motivo)
+    conteo = service.contar_tiquetes_vendidos(db, [vuelo.id])
+    return CancelacionVueloOut(
+        vuelo=vuelo_con_tiquetes_vendidos(vuelo, conteo.get(vuelo.id, 0)),
+        afectados=[afectado_de(t) for t in tiquetes_service.afectados_de_vuelo(db, vuelo.id)],
+    )
+
+
+@router.post(
+    "/admin/vuelos/{id}/promocion",
+    response_model=PromocionOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Administracion de vuelos"],
+)
+def aplicar_promocion(id: int, datos: PromocionIn, db: DbSession, administrador=Depends(require_roles("administrador"))):
+    """Aplica una promocion (HU25): descuento entero de 1 a 100 sobre la tarifa vigente de un vuelo programado.
+    Reemplaza la promocion activa anterior (queda inactiva). Vale hasta la salida; no cambia `costo` ni los tiquetes ya vendidos."""
+    return service.aplicar_promocion(db, id, datos.porcentaje, administrador.id)
+
+
+@router.delete(
+    "/admin/vuelos/{id}/promocion",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["Administracion de vuelos"],
+    dependencies=[_SOLO_ADMIN],
+)
+def quitar_promocion(id: int, db: DbSession):
+    """Desactiva la promocion activa del vuelo (no la borra). 404 si no tiene ninguna."""
+    service.quitar_promocion(db, id)
 
 
 @router.post(
@@ -113,7 +214,7 @@ def consultar_vuelo_admin(id: int, db: DbSession):
 def programar_vuelo(
     datos: VueloCrear,
     db: DbSession,
-    tareas: BackgroundTasks,
+    background_tasks: BackgroundTasks,
     administrador=Depends(require_roles("administrador")),
 ):
     """Programa un vuelo (HU18) y lo guarda.
@@ -127,39 +228,7 @@ def programar_vuelo(
     `colombia` y una del `exterior`, en cualquier sentido.
     """
     vuelo = service.programar_vuelo(db, datos, administrador.id)
-    # Su noticia ya se creo (gancho de `service.programar_vuelo`); a los suscritos se les avisa por correo en segundo plano.
-    tareas.add_task(noticias.enviar, noticias.preparar_envios(db, vuelo))
-    return VueloOut.model_validate(vuelo)
-
-
-@router.put(
-    "/admin/vuelos/{id}",
-    response_model=VueloAdminOut,
-    tags=["Administracion de vuelos"],
-    dependencies=[_SOLO_ADMIN],
-)
-def editar_vuelo(id: int, datos: VueloEditar, db: DbSession):
-    """Edita un vuelo (HU12): fecha, hora (hora de Colombia), origen, destino, duracion y costo.
-
-    Solo si sigue `programado`, no ha salido y no tiene tiquetes vendidos ni reservados: si no, 409 con el motivo
-    (`vuelo_con_tiquetes`, `vuelo_sucedido`, `vuelo_realizado`, `vuelo_cancelado`). 422 con `fields` si algun dato no es valido.
-    """
-    vuelo, vendidos = service.editar_vuelo(db, id, datos)
-    return vuelo_admin(vuelo, vendidos)
-
-
-@router.patch(
-    "/admin/vuelos/{id}/cancelar",
-    response_model=VueloAdminOut,
-    tags=["Administracion de vuelos"],
-    dependencies=[_SOLO_ADMIN],
-)
-def cancelar_vuelo(id: int, db: DbSession, datos: VueloCancelar | None = None):
-    """Cancela un vuelo programado (HU13) y libera sus cupos.
-
-    Con tiquetes vendidos solo se permite por fuerza mayor: `motivo` obligatorio (10 a 300 caracteres, 422 `fields.motivo`).
-    Los tiquetes comprados se reintegran a la billetera de cada cliente y las reservas se cancelan.
-    No se cancela un vuelo que ya salio, se realizo o ya esta cancelado (409).
-    """
-    vuelo, _ = service.cancelar_vuelo(db, id, datos or VueloCancelar())
-    return vuelo_admin(vuelo, 0)
+    respuesta = VueloOut.model_validate(vuelo)
+    for gancho in service.TRAS_PROGRAMAR_VUELO:
+        background_tasks.add_task(gancho, vuelo.id)
+    return respuesta

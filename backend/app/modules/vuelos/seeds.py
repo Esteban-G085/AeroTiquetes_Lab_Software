@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.modules.catalogos.seeds import CIUDAD_DEPARTAMENTO, mapa_departamentos
 from app.modules.vuelos.models import Ciudad, EstadoVuelo, GrupoInternacional, Vuelo
 from app.modules.vuelos.service import crear_vuelo, tipo_entre
 
@@ -74,11 +75,33 @@ CIUDADES_SEMILLA: list[dict] = [
 
 
 def asegurar_ciudades(db: Session) -> int:
-    """Inserta las ciudades que falten (por `codigo`). Idempotente. Devuelve cuantas inserto."""
+    """Inserta las ciudades que falten (por `codigo`) y completa su departamento.
+
+    Idempotente. Devuelve cuantas ciudades inserto. El backfill de
+    `id_departamento` tambien cubre las ciudades que ya existian, para que una
+    base anterior a la migracion 018 quede con el catalogo completo al arrancar.
+    """
     existentes = set(db.scalars(select(Ciudad.codigo)))
     nuevas = [Ciudad(**datos) for datos in CIUDADES_SEMILLA if datos["codigo"] not in existentes]
     db.add_all(nuevas)
     db.commit()
+
+    departamentos = mapa_departamentos(db)
+    cambios = 0
+    # Las ciudades del exterior pueden haberse creado antes con el catalogo de facturacion (sin grupo):
+    # sin `grupo_internacional` no se podrian programar vuelos internacionales. Se completa si falta.
+    grupo_por_codigo = {d["codigo"]: d["grupo_internacional"] for d in CIUDADES_SEMILLA if d["grupo_internacional"]}
+    for ciudad in db.scalars(select(Ciudad)):
+        grupo = grupo_por_codigo.get(ciudad.codigo)
+        if grupo is not None and ciudad.grupo_internacional is None:
+            ciudad.grupo_internacional = grupo
+            cambios += 1
+        id_departamento = departamentos.get(CIUDAD_DEPARTAMENTO.get(ciudad.codigo, ""))
+        if id_departamento and ciudad.id_departamento != id_departamento:
+            ciudad.id_departamento = id_departamento
+            cambios += 1
+    if cambios:
+        db.commit()
     return len(nuevas)
 
 
@@ -137,10 +160,20 @@ def sembrar_vuelos_ejemplo(db: Session, ahora: datetime | None = None) -> int:
 
 if __name__ == "__main__":  # python -m app.modules.vuelos.seeds
     from app.core.db import session_scope
+    # Los modelos de compras y noticias deben estar en el metadata: `asiento.id_tiquete`
+    # apunta a `tiquete` y `noticia.id_vuelo` apunta a `vuelo` (en la app los importa main.py).
+    from app.modules.compras import models as _compras_models  # noqa: F401
+    from app.modules.noticias import models as _noticias_models  # noqa: F401
 
     with session_scope() as sesion:
         ciudades_nuevas = asegurar_ciudades(sesion)
         vuelos_nuevos = sembrar_vuelos_ejemplo(sesion)
-    print(f"Ciudades nuevas: {ciudades_nuevas} | vuelos de ejemplo nuevos: {vuelos_nuevos}")
+        from app.modules.noticias.service import publicar_noticias_faltantes
+
+        noticias_nuevas = publicar_noticias_faltantes(sesion)  # una noticia por cada vuelo programado
+    print(
+        f"Ciudades nuevas: {ciudades_nuevas} | vuelos de ejemplo nuevos: {vuelos_nuevos} "
+        f"| noticias nuevas: {noticias_nuevas}"
+    )
     if not vuelos_nuevos:
         print("(La tabla `vuelo` ya tenia datos: no se agrego nada.)")

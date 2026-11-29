@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Button, Icon, Notice } from '@/components/ui'
 import { Stepper } from '@/components/travel'
 import { formatDateTime, formatPrice } from '@/utils/format'
-import { claseLabel } from '../rules'
+import { claseLabel, sillaDe } from '../rules'
 import { TramoLinea } from './ResumenViaje'
 
 export const PASOS = ['Viajeros', 'Carrito y pago', 'Confirmación']
@@ -14,7 +14,7 @@ function TiquetesLista({ tiquetes }) {
         <li key={t.id ?? t.codigo_reserva} className="co-codes__item">
           <span className="co-codes__who">{t.viajero.nombres} {t.viajero.apellidos}</span>
           <span className="co-codes__code at-mono" aria-label={`Código de reserva ${t.codigo_reserva}`}>{t.codigo_reserva}</span>
-          {t.silla ? <span className="co-codes__seat">Silla {t.silla}</span> : null}
+          {sillaDe(t) ? <span className="co-codes__seat">Silla {sillaDe(t)}</span> : null}
         </li>
       ))}
     </ul>
@@ -30,7 +30,7 @@ export function CompraConfirmada({ resultado, onSeguir }) {
       <section className="co-done__card at-card" aria-labelledby="co-done-t">
         <span className="co-done__icon"><Icon name="check" size={28} /></span>
         <h1 id="co-done-t" className="co-done__title">Compra confirmada</h1>
-        <p className="co-done__lead">Pagaste con tu billetera. Guarda tus códigos de reserva: identifican a cada viajero.</p>
+        <p className="co-done__lead">Pagaste con tu billetera. Con el código de reserva de cada viajero podrás hacer el check-in cuando se habilite.</p>
 
         {compras.map((c) => (
           <article key={c.id} className="co-done__block">
@@ -48,6 +48,7 @@ export function CompraConfirmada({ resultado, onSeguir }) {
 
         <div className="co-done__actions">
           <Link to="/mis-viajes" className="btn btn-primary">Ver mis viajes</Link>
+          <Link to="/check-in" className="btn btn-outline-primary">Ir al check-in</Link>
           <Button variant="ghost" onClick={onSeguir}>Seguir buscando</Button>
         </div>
       </section>

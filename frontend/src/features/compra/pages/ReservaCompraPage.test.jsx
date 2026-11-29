@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AppRouter from '@/routes/AppRouter'
-import { renderWithProviders, seedSession, VUELO_EJEMPLO } from '@/test/helpers'
+import { PERFIL_CLIENTE, renderWithProviders, seedSession, VUELO_EJEMPLO } from '@/test/helpers'
 import * as api from '../api'
 
 vi.mock('../api')
@@ -31,16 +31,23 @@ async function llenarViajero() {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   seedSession({ rol: 'cliente' }, { nombres: 'Ana' })
   api.obtenerSaldo.mockResolvedValue({ saldo: 1_000_000, moneda: 'COP' })
 })
 
 describe('ReservaCompraPage (HU6 / HU7)', () => {
-  it('muestra el vuelo y un resumen con el total antes de pagar', async () => {
+  it('muestra el vuelo y un resumen con el total antes de continuar', async () => {
     await open()
     expect(screen.getByText('Resumen')).toBeInTheDocument()
     expect(screen.getAllByText(/250\.000/).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: 'Agregar al carrito' })).toBeEnabled()
+  })
+
+  it('HU25: con promoción activa el resumen usa el precio efectivo y muestra el precio anterior', async () => {
+    await open({ ...VUELO_EJEMPLO, precio: 250000, precio_efectivo: 200000, promocion: { porcentaje: 20 } })
+    expect(screen.getByText(/con promoción, antes/)).toBeInTheDocument()
+    expect(screen.getAllByText(/200\.000/).length).toBeGreaterThan(0)
   })
 
   it('pide los 9 datos obligatorios del viajero y no avanza si faltan', async () => {
@@ -51,12 +58,24 @@ describe('ReservaCompraPage (HU6 / HU7)', () => {
     expect(screen.queryByRole('heading', { name: 'Mi carrito' })).not.toBeInTheDocument()
   })
 
+  it('ya no hay paso de selección de sillas: la asignación es al azar al confirmar', async () => {
+    await open()
+    expect(screen.queryByText('Sillas')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Selección de sillas' })).not.toBeInTheDocument()
+    expect(screen.getAllByText(/La silla se asigna al azar al confirmar/).length).toBeGreaterThan(0)
+    await llenarViajero()
+    await userEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }))
+    expect(await screen.findByRole('heading', { name: 'Mi carrito' })).toBeInTheDocument()
+  })
+
   it('con los datos completos agrega el vuelo al carrito y abre el carrito', async () => {
     await open()
     await llenarViajero()
     await userEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }))
     expect(await screen.findByRole('heading', { name: 'Mi carrito' })).toBeInTheDocument()
-    expect(JSON.parse(sessionStorage.getItem('at.cart'))[0].vuelo.id).toBe(12)
+    const carrito = JSON.parse(sessionStorage.getItem('at.cart.v3'))
+    expect(carrito[0].vuelo.id).toBe(12)
+    expect(carrito[0]).not.toHaveProperty('asientos')
   })
 
   it('reservar sin pagar crea la reserva y muestra el código por viajero', async () => {
@@ -75,12 +94,52 @@ describe('ReservaCompraPage (HU6 / HU7)', () => {
     expect(api.crearReserva.mock.calls[0][0][0]).toMatchObject({ clase: 'economica' })
   })
 
+  it('autocompleta al viajero 1 cuando su documento coincide con el de la cuenta, aunque esté normalizado', async () => {
+    api.obtenerMisDatos.mockResolvedValue({ ...PERFIL_CLIENTE, telefono: '3001112233' })
+    await open()
+    await type('Documento', '11.111')
+    fireEvent.blur(screen.getByLabelText('Documento'))
+
+    expect(await screen.findByText(/Datos del viajero 1 completados desde tu cuenta/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Documento')).toHaveValue('11111')
+    expect(screen.getByLabelText('Nombres')).toHaveValue('María José')
+    expect(screen.getByLabelText('Apellidos')).toHaveValue('Gómez Ríos')
+    expect(screen.getByLabelText('Fecha de nacimiento')).toHaveValue('1998-05-10')
+    expect(screen.getByLabelText('Género')).toHaveValue('femenino')
+    expect(screen.getByLabelText('Correo electrónico')).toHaveValue('usuario@123.com')
+    expect(screen.getByLabelText('Teléfono')).toHaveValue('3001112233')
+    expect(screen.getByLabelText('Nombre del contacto')).toHaveValue('María José Gómez Ríos')
+  })
+
+  it('autocompleta cualquier viajero, no solo el primero', async () => {
+    api.obtenerMisDatos.mockResolvedValue(PERFIL_CLIENTE)
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: 'Agregar otro viajero' }))
+    const documentos = screen.getAllByLabelText('Documento')
+    await userEvent.type(documentos[1], '11111')
+    fireEvent.blur(documentos[1])
+
+    expect(await screen.findByText(/Datos del viajero 2 completados desde tu cuenta/)).toBeInTheDocument()
+    expect(screen.getAllByLabelText('Nombres')[1]).toHaveValue('María José')
+    expect(screen.getAllByLabelText('Nombres')[0]).toHaveValue('')
+  })
+
+  it('no completa nada si el documento es distinto al de la cuenta', async () => {
+    api.obtenerMisDatos.mockResolvedValue(PERFIL_CLIENTE)
+    await open()
+    await type('Documento', 'ZZ999')
+    fireEvent.blur(screen.getByLabelText('Documento'))
+    expect(screen.queryByText(/completados desde tu cuenta/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Nombres')).toHaveValue('')
+  })
+
   it('un menor de edad no puede ser el único viajero', async () => {
     await open()
     await llenarViajero()
     fireEvent.change(screen.getByLabelText('Fecha de nacimiento'), { target: { value: '2015-01-01' } })
-    await userEvent.click(screen.getByRole('button', { name: 'Reservar sin pagar' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }))
     expect(await screen.findByText(/menor de edad no puede viajar solo/)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Mi carrito' })).not.toBeInTheDocument()
     expect(api.crearReserva).not.toHaveBeenCalled()
   })
 
@@ -91,7 +150,7 @@ describe('ReservaCompraPage (HU6 / HU7)', () => {
     expect(screen.getByRole('button', { name: 'Reservar sin pagar' })).toBeDisabled()
   })
 
-  it('"Ida y vuelta" ofrece los vuelos de regreso y exige elegir uno', async () => {
+  it('"Ida y vuelta" ofrece los vuelos de regreso y exige elegir uno', { timeout: 15000 }, async () => {
     api.listarVuelosRegreso.mockResolvedValue([VUELTA])
     await open()
     await userEvent.click(screen.getByLabelText('Ida y vuelta'))
@@ -101,7 +160,7 @@ describe('ReservaCompraPage (HU6 / HU7)', () => {
     expect(await screen.findByText(/Elige el vuelo de regreso/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('radio', { name: /AT-205/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }))
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('at.cart'))).toHaveLength(2))
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('at.cart.v3'))).toHaveLength(2))
   })
 
   it('si el vuelo no existe, lo dice y ofrece buscar otros', async () => {

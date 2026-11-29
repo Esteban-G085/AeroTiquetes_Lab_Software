@@ -31,13 +31,15 @@ function CarritoLleno({ onDone }) {
     setFormError('')
     const tramos = Object.fromEntries(cart.items.map((i) => [String(i.vuelo.id), i.tramo]))
     try {
+      // La silla no se reserva aquí: el backend elige una libre al azar y la ocupa de forma atómica.
       const r = await crearCompra(cart.items)
       cart.clear()
       onDone({ ...r, compras: (r.compras ?? []).map((c) => ({ ...c, tramo: tramos[String(c.vuelo?.id)] ?? 'ida' })) })
     } catch (err) {
       setConfirmar(false)
       setFormError(err.message)
-      if (String(err.code).toLowerCase() === 'saldo_insuficiente') saldoQ.refresh()
+      const code = String(err.code).toLowerCase()
+      if (code === 'saldo_insuficiente') saldoQ.refresh()
     } finally {
       setPaying(false)
     }
@@ -96,7 +98,8 @@ function CarritoLleno({ onDone }) {
             )}
 
             <div className="co-actions">
-              <Button size="lg" disabled={saldo === null || insuficiente} onClick={() => setConfirmar(true)}>Confirmar compra</Button>
+              <Button size="lg" disabled={saldo === null || insuficiente}
+                onClick={() => setConfirmar(true)}>Confirmar compra</Button>
               <Link to="/" className="btn btn-ghost">Seguir buscando</Link>
             </div>
           </section>
@@ -109,7 +112,7 @@ function CarritoLleno({ onDone }) {
         onConfirm={() => { cart.removeItem(quitar.vuelo.id); toast.info('Quitamos el vuelo del carrito.'); setQuitar(null) }} />
 
       <ConfirmDialog open={confirmar} title="Confirmar compra" confirmLabel={`Pagar ${formatPrice(cart.total)}`} cancelLabel="Volver" loading={paying}
-        message={`Se descontarán ${formatPrice(cart.total)} de tu billetera y se enviarán los códigos de reserva a cada viajero.`}
+        message={`Se descontarán ${formatPrice(cart.total)} de tu billetera, se asignará una silla al azar por viajero y se enviarán los códigos de reserva.`}
         onCancel={() => !paying && setConfirmar(false)} onConfirm={pagar} />
     </div>
   )

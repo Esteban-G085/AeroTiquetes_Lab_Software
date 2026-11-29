@@ -5,9 +5,11 @@ import vuelos from './vuelos'
 import busqueda from './busqueda'
 import compra from './compra'
 import financiero from './financiero'
+import tiquetes from './tiquetes'
 import noticias from './noticias'
+import mensajeria from './mensajeria'
 
-export const features = [usuarios, vuelos, busqueda, compra, financiero, noticias]
+export const features = [usuarios, vuelos, busqueda, compra, financiero, tiquetes, noticias, mensajeria]
 
 /** Todas las rutas declaradas por los features. */
 export const allRoutes = features.flatMap((f) => f.routes)

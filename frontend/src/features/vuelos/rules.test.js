@@ -1,12 +1,19 @@
-import { evaluarCancelacion, evaluarEdicion, partesEnZona, payloadVuelo, validarMotivo, validarVuelo, valoresDesdeVuelo } from './rules'
+import {
+  CAUSAS_CANCELACION, decisionDe, estaPendiente, evaluarCancelacion, evaluarEdicion, evaluarPromocion, partesEnZona, payloadEditarVuelo, payloadVuelo,
+  personaDe, precioConDescuento, puedeReintegrar, validarCancelacion, validarPorcentaje, validarVuelo, valoresDesdeVuelo,
+} from './rules'
 
 const H = 3_600_000
 const vuelo = (extra = {}) => ({
   id: 12, codigo: 'AT-204', estado: 'programado', tiquetes_vendidos: 0,
-  origen: { ciudad: 'Bogotá', codigo: 'BOG' }, destino: { ciudad: 'Medellín', codigo: 'MDE' },
-  salida: new Date(Date.now() + 48 * H).toISOString(), salida_zona: 'America/Bogota', duracion_min: 55, precio: 250000, ...extra,
+  origen: { codigo: 'BOG' }, destino: { codigo: 'MDE' },
+  salida_utc: new Date(Date.now() + 48 * H).toISOString(), duracion_min: 55,
+  costo: 250000, costo_primera: 380000, ...extra,
 })
-const valido = { fecha: '2027-03-12', hora: '08:15', origen: 'BOG', destino: 'MDE', duracion_min: '55', precio: '250000' }
+const valido = {
+  fecha: '2027-03-12', hora: '08:15', origen: 'BOG', destino: 'MDE',
+  duracion_min: '55', precio: '250000',
+}
 
 describe('fecha y hora en una zona horaria', () => {
   it('convierte el instante a la hora local de la zona', () => {
@@ -16,17 +23,41 @@ describe('fecha y hora en una zona horaria', () => {
   it('cruza la medianoche cuando corresponde', () => {
     expect(partesEnZona('2027-03-12T03:30:00Z', 'America/Bogota')).toEqual({ fecha: '2027-03-11', hora: '22:30' })
   })
-  it('el formulario arranca con los valores del vuelo y el cuerpo vuelve a números', () => {
-    const v = valoresDesdeVuelo(vuelo({ salida: '2027-03-12T13:15:00Z' }))
-    expect(v).toEqual(valido)
-    expect(payloadVuelo(v)).toEqual({ ...valido, duracion_min: 55, precio: 250000 })
+  it('el formulario arranca en hora de Colombia y el cuerpo de PUT vuelve a números', () => {
+    const v = valoresDesdeVuelo(vuelo({ salida_utc: '2027-03-12T13:15:00Z' }))
+    expect(v).toEqual({
+      origen: 'BOG', destino: 'MDE', fecha: '2027-03-12', hora: '08:15',
+      horas: '0', minutos: '55', costo: '250000', costoPrimera: '380000',
+    })
+    expect(payloadEditarVuelo(v)).toEqual({
+      origen: 'BOG', destino: 'MDE', fecha: '2027-03-12', hora: '08:15',
+      duracion_min: 55, precio: 250000, precio_primera: 380000,
+    })
+  })
+  it('un vuelo que sale de Madrid se edita con la hora de Colombia, no con la de su aeropuerto', () => {
+    expect(valoresDesdeVuelo(vuelo({ salida_utc: '2027-03-12T13:15:00Z', salida_zona: 'Europe/Madrid' })).hora).toBe('08:15')
+  })
+  it('acepta las claves antiguas como respaldo (salida, precio)', () => {
+    const v = valoresDesdeVuelo({
+      salida: '2027-03-12T13:15:00Z', origen: { codigo: 'BOG' }, destino: { codigo: 'MDE' },
+      duracion_min: 55, precio: 250000,
+    })
+    expect(v.costo).toBe('250000')
+    expect(v.costoPrimera).toBe('250000')  // sin tarifa de primera: vale la económica
   })
 })
 
-describe('hora de Colombia al editar (igual que al programar, HU18)', () => {
-  it('un vuelo que sale de Madrid se edita con la hora de Colombia, no con la de su aeropuerto', () => {
-    const v = valoresDesdeVuelo(vuelo({ salida: '2027-03-12T13:15:00Z', salida_zona: 'Europe/Madrid' }))
-    expect(v.hora).toBe('08:15')
+describe('PUT /admin/vuelos/{id} (HU12)', () => {
+  it('es el mismo cuerpo para payloadVuelo y payloadEditarVuelo: sin tipo ni estado, con precio_primera', () => {
+    const cuerpo = {
+      origen: 'BOG', destino: 'MDE', fecha: '2027-03-12', hora: '08:15',
+      duracion_min: 55, precio: 250000,
+    }
+    const esperado = { ...cuerpo, precio_primera: 250000 }
+    expect(payloadVuelo(cuerpo)).toEqual(esperado)
+    expect(payloadEditarVuelo(cuerpo)).toEqual(esperado)
+    expect(payloadEditarVuelo(cuerpo)).not.toHaveProperty('estado')
+    expect(payloadEditarVuelo(cuerpo)).not.toHaveProperty('tipo')
   })
 })
 
@@ -36,6 +67,9 @@ describe('validarVuelo (HU12)', () => {
   })
   it('exige todos los campos', () => {
     expect(Object.keys(validarVuelo({ fecha: '', hora: '', origen: '', destino: '', duracion_min: '', precio: '' }))).toHaveLength(6)
+  })
+  it('también entiende los nombres del formulario (horas, minutos, costo)', () => {
+    expect(validarVuelo({ fecha: '2027-03-12', hora: '08:15', origen: 'BOG', destino: 'MDE', horas: '1', minutos: '30', costo: '250000' })).toEqual({})
   })
   it('el destino debe ser distinto del origen', () => {
     expect(validarVuelo({ ...valido, destino: 'BOG' }).destino).toMatch(/distinto del origen/)
@@ -59,26 +93,74 @@ describe('evaluarEdicion (HU20: no sucedido, sin tiquetes vendidos, no realizado
     expect(r.puede).toBe(false)
     expect(r.motivo).toMatch(/3 tiquetes vendidos/)
   })
-  it('un vuelo sucedido, realizado, cancelado o con salida pasada no se puede editar', () => {
+  it('un vuelo sucedido, realizado, cancelado o con salida_utc pasada no se puede editar', () => {
     for (const estado of ['sucedido', 'realizado', 'cancelado']) expect(evaluarEdicion(vuelo({ estado })).puede).toBe(false)
-    expect(evaluarEdicion(vuelo({ salida: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
+    expect(evaluarEdicion(vuelo({ salida_utc: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
   })
 })
 
 describe('evaluarCancelacion (HU21)', () => {
   it('sin tiquetes vendidos se cancela sin motivo obligatorio', () => {
-    expect(evaluarCancelacion(vuelo())).toEqual({ puede: true, requiereMotivo: false, motivo: null })
+    expect(evaluarCancelacion(vuelo())).toEqual({ puede: true, requiereCausa: false, motivo: null })
   })
   it('con tiquetes vendidos exige registrar una causa de fuerza mayor', () => {
-    expect(evaluarCancelacion(vuelo({ tiquetes_vendidos: 2 }))).toMatchObject({ puede: true, requiereMotivo: true })
+    expect(evaluarCancelacion(vuelo({ tiquetes_vendidos: 2 }))).toMatchObject({ puede: true, requiereCausa: true })
   })
-  it('un vuelo realizado, sucedido o ya cancelado no se cancela', () => {
+  it('un vuelo realizado, sucedido, cancelado o con salida_utc pasada no se cancela', () => {
     for (const estado of ['realizado', 'sucedido', 'cancelado']) expect(evaluarCancelacion(vuelo({ estado })).puede).toBe(false)
+    expect(evaluarCancelacion(vuelo({ salida_utc: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
   })
-  it('valida el motivo: obligatorio solo cuando hay tiquetes vendidos', () => {
-    expect(validarMotivo('', false)).toBeNull()
-    expect(validarMotivo('', true)).toMatch(/fuerza mayor/)
-    expect(validarMotivo('corto', true)).toMatch(/al menos 10/)
-    expect(validarMotivo('Cierre del aeropuerto por tormenta', true)).toBeNull()
+})
+
+describe('cancelación con causa prefijada (HU26)', () => {
+  it('hay 6 causas y la causa es obligatoria solo cuando hay tiquetes vendidos', () => {
+    expect(CAUSAS_CANCELACION).toHaveLength(6)
+    expect(validarCancelacion({ causa: '', detalle: '' }, false)).toEqual({})
+    expect(validarCancelacion({ causa: '', detalle: '' }, true).causa).toMatch(/Selecciona la causa/)
+    expect(validarCancelacion({ causa: CAUSAS_CANCELACION[0].value, detalle: '' }, true)).toEqual({})
+  })
+  it('rechaza una causa que no está en la lista y un detalle demasiado largo', () => {
+    expect(validarCancelacion({ causa: 'inventada', detalle: '' }, true).causa).toMatch(/válida/)
+    expect(validarCancelacion({ causa: '', detalle: 'x'.repeat(301) }, false).detalle).toMatch(/Máximo 300/)
+  })
+})
+
+describe('promoción (HU25)', () => {
+  it('el descuento es un entero entre 1 y 100', () => {
+    expect(validarPorcentaje('')).toMatch(/obligatorio/)
+    expect(validarPorcentaje('0')).toMatch(/entre 1 y 100/)
+    expect(validarPorcentaje('101')).toMatch(/entre 1 y 100/)
+    expect(validarPorcentaje('12.5')).toMatch(/entero/)
+    expect(validarPorcentaje('abc')).toMatch(/entero/)
+    expect(validarPorcentaje('1')).toBeNull()
+    expect(validarPorcentaje('100')).toBeNull()
+  })
+  it('la vista previa aplica el porcentaje a la tarifa', () => {
+    expect(precioConDescuento(200000, 25)).toBe(150000)
+    expect(precioConDescuento(250000, 100)).toBe(0)
+  })
+  it('solo se aplica a vuelos programados que no han salido', () => {
+    expect(evaluarPromocion(vuelo()).puede).toBe(true)
+    for (const estado of ['cancelado', 'sucedido', 'realizado']) expect(evaluarPromocion(vuelo({ estado })).puede).toBe(false)
+    expect(evaluarPromocion(vuelo({ salida_utc: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
+  })
+})
+
+describe('decisión por pasajero (HU27, HU28, D7)', () => {
+  it('un afectado sin decisión se considera pendiente', () => {
+    expect(estaPendiente({})).toBe(true)
+    expect(estaPendiente({ decision_cancelacion: 'pendiente' })).toBe(true)
+    expect(estaPendiente({ decision_cancelacion: 'reubicado' })).toBe(false)
+    expect(decisionDe({ decision_cancelacion: 'reintegrado' }).label).toBe('Reintegrado')
+  })
+  it('solo se reintegra un tiquete comprado y pendiente: una sola vez, nunca una reserva', () => {
+    expect(puedeReintegrar({ estado: 'comprado', decision_cancelacion: 'pendiente' })).toBe(true)
+    expect(puedeReintegrar({ estado: 'comprado', decision_cancelacion: 'reintegrado' })).toBe(false)
+    expect(puedeReintegrar({ estado: 'reservado', decision_cancelacion: 'pendiente' })).toBe(false)
+  })
+  it('la persona del afectado viene como viajero o pasajero', () => {
+    expect(personaDe({ viajero: { nombres: 'Ana' } }).nombres).toBe('Ana')
+    expect(personaDe({ pasajero: { nombres: 'Luis' } }).nombres).toBe('Luis')
+    expect(personaDe({})).toEqual({})
   })
 })

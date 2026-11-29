@@ -1,100 +1,172 @@
+import { useNavigate, useParams } from 'react-router-dom'
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Button, ConfirmDialog, Notice, Skeleton } from '@/components/ui'
-import { EmptyState, ErrorState, useToast } from '@/components/feedback'
-import { PageHeader } from '@/components/layout'
-import { FlightCard, toFlightProps } from '@/components/travel'
-import { useAsyncData } from '@/utils/useAsyncData'
-import { cancelarVuelo, obtenerVuelo } from '../api'
-import { evaluarCancelacion, validarMotivo } from '../rules'
+import { useToast } from '@/components/feedback'
+import { BackLink, PageHeader } from '@/components/layout'
+import { ConfirmDialog, Select } from '@/components/ui'
+import useVueloAdmin from '../hooks/useVueloAdmin'
+import { CAUSAS_CANCELACION, DETALLE_MAX, evaluarCancelacion, validarCancelacion } from '../rules'
+import { cancelarVuelo } from '../api'
 import '../vuelos.css'
 
-function Contenido({ vuelo }) {
+/**
+ * HU13 / HU26 — Cancelar un vuelo programado (solo administrador). Con tiquetes vendidos exige una causa prefijada y NO reintegra
+ * solo (D7): después lleva a la lista de pasajeros afectados para reubicar o reintegrar a cada uno.
+ */
+export default function CancelarVueloPage() {
+  const { id } = useParams()
   const navigate = useNavigate()
   const toast = useToast()
-  const ev = evaluarCancelacion(vuelo)
-  const vendidos = Number(vuelo.tiquetes_vendidos) || 0
-  const [motivo, setMotivo] = useState('')
-  const [error, setError] = useState('')
-  const [formError, setFormError] = useState('')
-  const [confirmar, setConfirmar] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [values, setValues] = useState({ causa: '', detalle: '' })
+  const [errors, setErrors] = useState({})
+  const [confirmar, setConfirmar] = useState({ open: false, loading: false })
+  const { vuelo, status, error, recargar } = useVueloAdmin(id)
 
-  function pedirConfirmacion(e) {
-    e.preventDefault()
-    const msg = validarMotivo(motivo, ev.requiereMotivo)
-    setError(msg ?? '')
-    if (!msg) setConfirmar(true)
+  const volver = <BackLink to="/admin/vuelos">Volver al panel</BackLink>
+
+  if (status === 'loading') {
+    return (
+      <div className="vu-page">
+        {volver}
+        <div className="at-skeleton" />
+      </div>
+    )
   }
 
-  async function cancelar() {
-    setSaving(true); setFormError('')
+  if (status === 'error') {
+    if (error?.status === 404) {
+      return (
+        <div className="vu-page">
+          {volver}
+          <div className="at-card at-card--empty">
+            <p>Vuelo no encontrado</p>
+            <p>El vuelo consultado no existe o fue retirado del sistema.</p>
+          </div>
+        </div>
+      )
+    }
+    return (
+      <div className="vu-page">
+        {volver}
+        <div className="at-card at-card--empty">
+          <p>{error?.message ?? 'Error al cargar el vuelo.'}</p>
+          <button className="btn btn-primary" onClick={recargar}>Reintentar</button>
+        </div>
+      </div>
+    )
+  }
+
+  // Una sola regla de cancelación para el panel y esta pantalla (HU13/HU21): la aplica `rules.js`.
+  const evaluacion = evaluarCancelacion(vuelo)
+  const requiereCausa = evaluacion.requiereCausa
+  const vendidos = Number(vuelo.tiquetes_vendidos) || 0
+
+  if (!evaluacion.puede) {
+    return (
+      <div className="vu-page">
+        {volver}
+        <PageHeader eyebrow="Administración" title={`Vuelo ${vuelo.codigo}`} subtitle="No se puede cancelar" />
+        <div className="at-card at-card--empty">
+          <p>{evaluacion.motivo}</p>
+        </div>
+      </div>
+    )
+  }
+
+  const onChange = (e) => {
+    const { name, value } = e.target
+    setValues((v) => ({ ...v, [name]: value }))
+    setErrors((p) => (p[name] ? { ...p, [name]: undefined } : p))
+  }
+
+  async function manejarCancelar() {
+    const problemas = validarCancelacion(values, requiereCausa)
+    setErrors(problemas)
+    if (Object.keys(problemas).length) {
+      setConfirmar({ open: false, loading: false })
+      return
+    }
+    setConfirmar((prev) => ({ ...prev, loading: true }))
     try {
-      await cancelarVuelo(vuelo.id, motivo)
-      toast.success(`Cancelamos el vuelo ${vuelo.codigo}, liberamos sus cupos y reintegramos los tiquetes vendidos.`)
-      navigate('/admin/vuelos')
+      const r = await cancelarVuelo(id, values)
+      if (r.afectados.length > 0) {
+        toast.success(`Cancelamos el vuelo ${vuelo.codigo}. Decide ahora qué hacer con cada pasajero.`)
+        navigate(`/admin/vuelos/${id}/afectados`, { replace: true, state: { vuelo: { ...vuelo, ...r.vuelo }, afectados: r.afectados } })
+      } else {
+        toast.success(`Cancelamos el vuelo ${vuelo.codigo} y liberamos sus cupos.`)
+        navigate('/admin/vuelos', { replace: true })
+      }
     } catch (err) {
-      setConfirmar(false)
-      setError(err.fields?.motivo ?? '')
-      setFormError(err.fields?.motivo ? '' : err.message)
-    } finally {
-      setSaving(false)
+      toast.error(err?.message ?? 'No se pudo cancelar el vuelo.')
+      const conocidos = Object.fromEntries(Object.entries(err?.fields ?? {}).filter(([k]) => k in values))
+      if (Object.keys(conocidos).length) setErrors(conocidos)
+      setConfirmar({ open: false, loading: false })
     }
   }
 
   return (
-    <div className="vu-page vu-narrow">
-      <PageHeader eyebrow="Administración" title={`Cancelar vuelo ${vuelo.codigo}`}
-        subtitle="El vuelo pasa a «cancelado» y se liberan sus cupos."
-        actions={<Link to="/admin/vuelos" className="btn btn-ghost">Volver</Link>} />
-      <FlightCard {...toFlightProps(vuelo)} />
+    <div className="vu-page">
+      {volver}
 
-      <form className="at-card vu-form vu-gestion mt-3" onSubmit={pedirConfirmacion} noValidate aria-label="Cancelar vuelo">
-        {!ev.puede && <Notice tone="warning">{ev.motivo}</Notice>}
-        {ev.puede && vendidos > 0 && (
-          <Notice tone="warning" className="mb-3">
-            Este vuelo ya tiene {vendidos} {vendidos === 1 ? 'tiquete vendido' : 'tiquetes vendidos'}. Solo se puede cancelar por una causa de fuerza mayor, que debes registrar aquí.
-          </Notice>
+      <PageHeader
+        eyebrow="Administración"
+        title={`Cancelar vuelo ${vuelo.codigo}`}
+        subtitle="El vuelo pasa a «cancelado» y se liberan sus cupos. El dinero no se devuelve solo: lo decides por pasajero."
+      />
+
+      <div className="at-card at-card--padded">
+        {requiereCausa && (
+          <div className="vu-cancelar__aviso">
+            <p><strong>{vendidos} {vendidos === 1 ? 'tiquete vendido' : 'tiquetes vendidos'}</strong> en este vuelo.</p>
+            <p>Se requiere elegir una de las causas prefijadas. Después verás la lista de pasajeros para reubicarlos o reintegrarlos.</p>
+          </div>
         )}
-        {formError && <Notice tone="danger" className="mb-3">{formError}</Notice>}
 
-        {ev.puede && (
-          <>
-            <div className="at-field">
-              <label htmlFor="vu-motivo" className="form-label">Causa de fuerza mayor{ev.requiereMotivo ? '' : ' (opcional)'}</label>
-              <textarea id="vu-motivo" name="motivo" className={`form-control${error ? ' is-invalid' : ''}`} rows={3} maxLength={300}
-                aria-invalid={error ? 'true' : undefined} aria-describedby={error ? 'vu-motivo-err' : undefined}
-                value={motivo} onChange={(e) => { setMotivo(e.target.value); setError('') }} />
-              {error && <div id="vu-motivo-err" role="alert" className="at-field__error">{error}</div>}
-            </div>
-            <div className="vu-form__actions">
-              <Link to="/admin/vuelos" className="btn btn-outline-secondary">Volver sin cancelar</Link>
-              <Button type="submit" variant="danger">Cancelar vuelo</Button>
-            </div>
-          </>
-        )}
-      </form>
+        <Select
+          label="Causa de la cancelación"
+          name="causa"
+          required={requiereCausa}
+          hint={requiereCausa ? undefined : 'Opcional cuando el vuelo no tiene tiquetes vendidos.'}
+          placeholder="Selecciona una causa"
+          options={CAUSAS_CANCELACION}
+          value={values.causa}
+          error={errors.causa}
+          onChange={onChange}
+        />
 
-      <ConfirmDialog open={confirmar} danger loading={saving} title="Cancelar vuelo" confirmLabel="Sí, cancelar vuelo" cancelLabel="Volver"
-        message={`Vas a cancelar el vuelo ${vuelo.codigo} (${vuelo.origen.ciudad} a ${vuelo.destino.ciudad}). Se liberarán sus cupos y esta acción no se puede deshacer.`}
-        onCancel={() => !saving && setConfirmar(false)} onConfirm={cancelar} />
+        <div className="at-field mt-3">
+          <label htmlFor="vu-detalle" className="form-label">Detalle (opcional)</label>
+          <textarea
+            id="vu-detalle" name="detalle" rows={3} maxLength={DETALLE_MAX}
+            className={`form-control${errors.detalle ? ' is-invalid' : ''}`}
+            aria-invalid={errors.detalle ? 'true' : undefined}
+            value={values.detalle} onChange={onChange}
+          />
+          {errors.detalle && <div role="alert" className="at-field__error">{errors.detalle}</div>}
+        </div>
+
+        <div className="vu-cancelar__actions mt-3">
+          <button
+            type="button"
+            className="btn btn-outline-danger"
+            disabled={confirmar.loading || Boolean(validarCancelacion(values, requiereCausa).causa)}
+            onClick={() => setConfirmar({ open: true, loading: false })}
+          >
+            Cancelar vuelo
+          </button>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirmar.open}
+        title={`Cancelar vuelo ${vuelo.codigo}`}
+        message={`Vas a cancelar el vuelo ${vuelo.codigo}. Se liberarán sus cupos y no se reintegra dinero automáticamente. Esta acción no se puede deshacer.`}
+        confirmLabel="Sí, cancelar vuelo"
+        cancelLabel="No, mantener"
+        danger
+        loading={confirmar.loading}
+        onConfirm={manejarCancelar}
+        onCancel={() => setConfirmar({ open: false, loading: false })}
+      />
     </div>
   )
-}
-
-/** HU13 — Cancelar un vuelo programado (sin tiquetes vendidos, o con causa de fuerza mayor registrada). */
-export default function CancelarVueloPage() {
-  const { id } = useParams()
-  return <Cargador key={id} id={id} />
-}
-
-function Cargador({ id }) {
-  const { status, data, error, reload } = useAsyncData(() => obtenerVuelo(id))
-  if (status === 'loading') return <div role="status" aria-label="Cargando el vuelo" className="vu-narrow d-grid gap-3"><Skeleton height="2.5rem" width="60%" /><Skeleton height="10rem" /></div>
-  if (status === 'error') {
-    return error?.status === 404
-      ? <EmptyState icon="plane" title="No encontramos este vuelo" action={<Link to="/admin/vuelos" className="btn btn-primary">Volver a los vuelos</Link>} />
-      : <ErrorState message={error?.message} onRetry={reload} />
-  }
-  return <Contenido vuelo={data} />
 }

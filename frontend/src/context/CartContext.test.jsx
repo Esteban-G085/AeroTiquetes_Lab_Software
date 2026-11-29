@@ -50,8 +50,18 @@ describe('CartContext (carrito del cliente)', () => {
 
 describe('CartContext sin sesión', () => {
   it('un visitante nunca conserva un carrito', () => {
-    sessionStorage.setItem('at.cart', JSON.stringify([item(1, 2)]))
+    sessionStorage.setItem('at.cart.v3', JSON.stringify([item(1, 2)]))
     renderWithProviders(<Probe />)
     expect(screen.getByText('0 tiquetes · $0')).toBeInTheDocument()
+  })
+})
+
+describe('CartContext con promoción (HU25)', () => {
+  it('el total usa el precio efectivo del vuelo, no la tarifa', () => {
+    seedSession({ rol: 'cliente' })
+    renderWithProviders(<Probe />)
+    const conPromo = { ...item(1, 2, 100000), vuelo: { ...VUELO_EJEMPLO, id: 1, precio: 100000, precio_efectivo: 80000 } }
+    act(() => cart.upsertItems(conPromo))
+    expect(screen.getByText('2 tiquetes · $160000')).toBeInTheDocument()
   })
 })

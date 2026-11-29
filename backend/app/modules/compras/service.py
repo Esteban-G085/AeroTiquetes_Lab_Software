@@ -13,12 +13,15 @@ Reglas que se aplican aqui (todas probadas en `tests/test_compras.py`):
 * Trayecto unico (origen -> destino) o completo (origen -> destino -> origen, dos vuelos).
 * Cada viajero recibe su propio codigo de reserva; en un trayecto completo comparte codigo en ida y regreso.
 * El pago descuenta de la billetera (402 si el saldo no alcanza). Cancelar una compra hasta 1 h antes
-  del vuelo devuelve el dinero a la billetera; una reserva se cancela mientras este activa.
+  del vuelo devuelve el dinero a la billetera; una reserva se cancela mientras este activa. Con el
+  check-in hecho (D12) o con el vuelo cancelado y la decision pendiente (D7) ya no se puede cancelar.
+* Sprint 3: la silla se asigna al azar (D1) y el precio cobrado es el efectivo, con la promocion vigente (D6).
 
 Concurrencia: los cupos, el saldo y los cambios de estado se modifican con `UPDATE ... WHERE` atomicos
 (y la base de datos tiene restricciones unicas de silla y de persona por vuelo), asi dos peticiones
 simultaneas no pueden vender dos veces el mismo cupo ni reintegrar dos veces.
 """
+import logging
 import random
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -34,9 +37,11 @@ from app.modules.compras.models import (
     ESTADOS_ACTIVOS,
     ClaseTiquete,
     Compra,
+    DecisionCancelacion,
     EstadoCompra,
     EstadoReserva,
     EstadoTiquete,
+    Pasabordo,
     Reserva,
     Tiquete,
     TrayectoTiquete,
@@ -44,7 +49,8 @@ from app.modules.compras.models import (
 )
 from app.modules.compras.schemas import ItemSolicitud, TrayectoSolicitado
 from app.modules.financiero import service as financiero
-from app.modules.vuelos.models import CUPOS_POR_TIPO, EstadoVuelo, Vuelo
+from app.modules.financiero.models import TipoMovimiento
+from app.modules.vuelos.models import Asiento, ClaseAsiento, EstadoAsiento, EstadoVuelo, Vuelo
 
 RESERVA_VIGENCIA = timedelta(hours=24)
 CANCELACION_COMPRA_ANTICIPACION = timedelta(hours=1)
@@ -54,6 +60,11 @@ MAX_TIQUETES_POR_VUELO = 5
 _ALFABETO_CODIGO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # sin 0/O ni 1/I para que no se confundan
 _LARGO_CODIGO = 8
 _azar = random.SystemRandom()
+logger = logging.getLogger(__name__)
+
+
+class _ChoqueSilla(Exception):
+    """Otra peticion tomo el asiento entre la validacion y el UPDATE; se reintenta."""
 
 
 def _ahora() -> datetime:
@@ -219,12 +230,6 @@ def _devolver_cupos(db: Session, id_vuelo: int, clase: ClaseTiquete, n: int) -> 
     db.execute(update(Vuelo).where(Vuelo.id == id_vuelo).values(**val))
 
 
-def _rango_sillas(vuelo: Vuelo, clase: ClaseTiquete) -> range:
-    """Nacional: primera 1-25, economica 26-150. Internacional: primera 1-50, economica 51-250."""
-    economica, primera = CUPOS_POR_TIPO[vuelo.tipo]
-    return range(1, primera + 1) if clase == ClaseTiquete.PRIMERA else range(primera + 1, primera + economica + 1)
-
-
 def _generar_codigo(db: Session, usados: set[str]) -> str:
     while True:
         codigo = "".join(_azar.choice(_ALFABETO_CODIGO) for _ in range(_LARGO_CODIGO))
@@ -249,21 +254,40 @@ def _guardar_viajero(db: Session, id_cliente: int, datos: dict) -> Viajero:
 
 def _crear_tiquetes(
     db: Session, id_cliente: int, lineas: list[_Linea], estado: EstadoTiquete, *,
-    reserva: Reserva | None = None, compra: Compra | None = None,
+    reserva: Reserva | None = None, compra: Compra | None = None, ahora: datetime | None = None,
 ) -> list[Tiquete]:
+    """Crea los tiquetes y toma su silla. `Asiento` es la fuente de verdad.
+
+    La silla SIEMPRE se asigna al azar entre las libres de la clase (D1, Sprint 3): el cliente la cambia
+    despues, una vez, antes del check-in. El `UPDATE ... WHERE estado = DISPONIBLE` final es atomico: si otra
+    peticion tomo la silla mientras tanto, se lanza `_ChoqueSilla` y `_transaccion` reintenta con una silla
+    distinta, sin dejar cupos ni tiquetes a medias.
+    """
     # 1) cupos (atomico, por vuelo y clase)
     pedidos = Counter((l.vuelo.id, l.clase) for l in lineas)
     vuelos = {l.vuelo.id: l.vuelo for l in lineas}
     for (id_vuelo, clase), n in pedidos.items():
         _tomar_cupos(db, vuelos[id_vuelo], clase, n)
 
-    # 2) sillas al azar dentro del rango de la clase
-    ocupadas = {
-        id_vuelo: set(
-            db.scalars(select(Tiquete.numero_silla).where(Tiquete.id_vuelo == id_vuelo, Tiquete.numero_silla.is_not(None)))
-        )
-        for id_vuelo in vuelos
-    }
+    # 2) elegir un Asiento libre distinto por tiquete
+    ids_en_pedido: set[int] = set()
+    elegidos: list[Asiento] = []
+    for l in lineas:
+        libres = [
+            a for a in db.scalars(
+                select(Asiento).where(
+                    Asiento.id_vuelo == l.vuelo.id,
+                    Asiento.estado == EstadoAsiento.DISPONIBLE,
+                    Asiento.clase == ClaseAsiento(l.clase.value),
+                )
+            )
+            if a.id not in ids_en_pedido
+        ]
+        if not libres:
+            raise _error(f"No quedan sillas libres en {l.clase.value} para {l.vuelo.codigo}.", "sin_cupos")
+        asiento = _azar.choice(libres)
+        ids_en_pedido.add(asiento.id)
+        elegidos.append(asiento)
 
     # 3) un codigo por viajero de cada item (la ida y el regreso comparten codigo)
     codigos: dict[tuple[int, str], str] = {}
@@ -271,13 +295,7 @@ def _crear_tiquetes(
     viajeros: dict[str, Viajero] = {}
 
     tiquetes: list[Tiquete] = []
-    for l in lineas:
-        libres = [n for n in _rango_sillas(l.vuelo, l.clase) if n not in ocupadas[l.vuelo.id]]
-        if not libres:
-            raise _error(f"No quedan sillas libres en {l.clase.value} para {l.vuelo.codigo}.", "sin_cupos")
-        silla = _azar.choice(libres)
-        ocupadas[l.vuelo.id].add(silla)
-
+    for l, asiento in zip(lineas, elegidos):
         doc = l.viajero["documento"]
         if doc not in viajeros:
             viajeros[doc] = _guardar_viajero(db, id_cliente, l.viajero)
@@ -289,10 +307,24 @@ def _crear_tiquetes(
         t = Tiquete(
             id_cliente=id_cliente, reserva=reserva, compra=compra, id_viajero=viajeros[doc].id, vuelo=l.vuelo,
             documento=doc, codigo_reserva=codigos[clave], clase=l.clase, trayecto=l.trayecto,
-            numero_silla=silla, precio=l.vuelo.costo, estado=estado,
+            numero_silla=asiento.numero,
+            precio=l.vuelo.tarifa_efectiva(l.clase == ClaseTiquete.PRIMERA, ahora),  # con la promocion vigente
+            estado=estado,
         )
         db.add(t)
         tiquetes.append(t)
+
+    db.flush()  # necesitamos los ids antes de vincular los asientos
+
+    # 4) marcar los asientos como OCUPADO y vincularlos al tiquete
+    for t, asiento in zip(tiquetes, elegidos):
+        res = db.execute(
+            update(Asiento)
+            .where(Asiento.id == asiento.id, Asiento.estado == EstadoAsiento.DISPONIBLE)
+            .values(estado=EstadoAsiento.OCUPADO, id_tiquete=t.id)
+        )
+        if res.rowcount != 1:
+            raise _ChoqueSilla(f"El asiento {asiento.numero} fue tomado por otra operacion.")
     db.flush()
     return tiquetes
 
@@ -318,6 +350,17 @@ def _liberar(
     if devolver_cupos:
         for (id_vuelo, clase), n in Counter((t.id_vuelo, t.clase) for t in cambiados).items():
             _devolver_cupos(db, id_vuelo, clase, n)
+    if cambiados:
+        # El Asiento es la fuente de verdad: liberarlo aqui cubre vencimiento, cancelacion
+        # de reserva/compra y cancelacion de vuelo con una sola regla.
+        try:
+            from app.modules.vuelos.service import liberar_asientos
+            ids_asientos = list(db.scalars(
+                select(Asiento.id).where(Asiento.id_tiquete.in_([t.id for t in cambiados]))
+            ))
+            liberar_asientos(db, ids_asientos)
+        except Exception:
+            logger.exception("No se pudieron liberar los asientos de los tiquetes %s", [t.id for t in cambiados])
     db.expire_all()
     return cambiados
 
@@ -360,6 +403,12 @@ def _transaccion(db: Session, funcion):
                 raise _error(
                     "Hay mucha demanda en este vuelo. Intenta de nuevo.", "conflicto_concurrencia"
                 ) from exc
+        except _ChoqueSilla:
+            db.rollback()
+            if intento == _INTENTOS_POR_CHOQUE_DE_SILLA - 1:
+                raise _error(
+                    "Hay mucha demanda por esas sillas. Intenta de nuevo.", "asiento_no_disponible"
+                )
         except Exception:
             db.rollback()
             raise
@@ -405,7 +454,7 @@ def crear_reserva(db: Session, id_cliente: int, items: list[ItemSolicitud]) -> R
         )
         db.add(reserva)
         db.flush()
-        _crear_tiquetes(db, id_cliente, lineas, EstadoTiquete.RESERVADO, reserva=reserva)
+        _crear_tiquetes(db, id_cliente, lineas, EstadoTiquete.RESERVADO, reserva=reserva, ahora=ahora)
         _guardar(db)
         return reserva
 
@@ -425,12 +474,15 @@ def crear_compra(db: Session, id_cliente: int, items: list[ItemSolicitud]) -> Co
 
     def _crear() -> Compra:
         lineas = _planear(db, id_cliente, items, ahora, "compra")
-        total = sum(l.vuelo.costo for l in lineas)
+        total = sum(l.vuelo.tarifa_efectiva(l.clase == ClaseTiquete.PRIMERA, ahora) for l in lineas)  # D6: se cobra el precio efectivo
         compra = Compra(id_cliente=id_cliente, estado=EstadoCompra.PAGADA, total=total, pagada_en=ahora)
         db.add(compra)
         db.flush()
-        _crear_tiquetes(db, id_cliente, lineas, EstadoTiquete.COMPRADO, compra=compra)
-        financiero.debitar(db, billetera.id, total)  # 402 si el saldo no alcanza (deshace todo)
+        _crear_tiquetes(db, id_cliente, lineas, EstadoTiquete.COMPRADO, compra=compra, ahora=ahora)
+        financiero.debitar(
+            db, billetera.id, total,
+            tipo=TipoMovimiento.COMPRA, referencia=f"compra:{compra.id}",
+        )  # 402 si el saldo no alcanza (deshace todo)
         _guardar(db)
         return compra
 
@@ -493,7 +545,10 @@ def comprar_reserva(db: Session, id_cliente: int, id_reserva: int) -> Compra:
             .where(Tiquete.id.in_([t.id for t in tiquetes]), Tiquete.estado == EstadoTiquete.RESERVADO)
             .values(estado=EstadoTiquete.COMPRADO, id_compra=compra.id)
         )
-        financiero.debitar(db, billetera.id, total)
+        financiero.debitar(
+            db, billetera.id, total,
+            tipo=TipoMovimiento.COMPRA, referencia=f"compra:{compra.id}",
+        )
         _guardar(db)
         return compra
 
@@ -561,6 +616,16 @@ def cancelar_compra(
             seleccion = [activos[i] for i in dict.fromkeys(tiquete_ids)]
 
         for t in seleccion:
+            if t.checkin_en is not None:
+                raise _error(
+                    f"Ya hiciste el check-in del vuelo {t.vuelo.codigo}: el tiquete no se puede cancelar.",
+                    "checkin_realizado",
+                )
+            if t.decision_cancelacion == DecisionCancelacion.PENDIENTE:
+                raise _error(
+                    f"El vuelo {t.vuelo.codigo} fue cancelado: un administrador resolvera tu tiquete (reubicacion o reintegro).",
+                    "vuelo_cancelado_pendiente",
+                )
             if t.vuelo.salida_utc - ahora < CANCELACION_COMPRA_ANTICIPACION:
                 raise _error(
                     f"Solo puedes cancelar hasta 1 hora antes del vuelo ({t.vuelo.codigo}).",
@@ -571,7 +636,10 @@ def cancelar_compra(
         ids_cancelados = {t.id for t in cambiados}
         reintegro = sum(t.precio for t in cambiados)
         if reintegro:
-            financiero.acreditar(db, billetera.id, reintegro)
+            financiero.acreditar(
+                db, billetera.id, reintegro,
+                tipo=TipoMovimiento.REINTEGRO, referencia=f"cancelacion-compra:{compra.id}",
+            )
         compra = db.get(Compra, id_compra)
         compra.estado = _estado_de_compra(compra)
         _guardar(db)
@@ -582,46 +650,40 @@ def cancelar_compra(
     return compra, reintegro, ids_cancelados
 
 
-def reintegrar_vuelo_cancelado(db: Session, id_vuelo: int, *, devolver_cupos: bool = False) -> dict:
-    """GANCHO PARA B2 (HU13): cuando un administrador cancela un vuelo, llamar a esta funcion.
+def marcar_afectados_vuelo_cancelado(db: Session, id_vuelo: int) -> int:
+    """GANCHO de `cancelar_vuelo` (HU26, D7): deja pendiente la decision de cada tiquete activo del vuelo.
 
-    * Tiquetes comprados: se cancelan y se reintegra su valor a la billetera de cada cliente
-      (sin el limite de 1 hora: el vuelo lo cancela la aerolinea).
-    * Tiquetes reservados: se cancelan (no hay dinero que devolver).
-    * Los cupos no se tocan por defecto: `cancelar vuelo` (B2-13) ya libera los de la clase.
+    * NO se reintegra dinero ni se liberan sillas: el administrador decide tiquete por tiquete
+      (`POST /admin/tiquetes/{id}/reubicar` o `/reintegrar`, B1-24).
+    * Cada tiquete activo (comprado o reservado) queda con `decision_cancelacion = pendiente` y recuerda el
+      vuelo cancelado (`id_vuelo_cancelado`).
+    * El pasabordo vigente se anula (D10, D12) y el check-in se borra: si lo reubican, lo repite.
 
-    Hace commit. Devuelve {"tiquetes": n, "reintegrado": total_cop}."""
+    No hace commit: lo hace `cancelar_vuelo`, asi vuelo y tiquetes quedan todos o ninguno. Devuelve cuantos
+    tiquetes quedaron pendientes (idempotente: si ya estaban marcados no vuelve a contarlos)."""
     ahora = _ahora()
     tiquetes = list(
-        db.scalars(select(Tiquete).where(Tiquete.id_vuelo == id_vuelo, Tiquete.estado.in_(ESTADOS_ACTIVOS)))
+        db.scalars(
+            select(Tiquete).where(
+                Tiquete.id_vuelo == id_vuelo,
+                Tiquete.estado.in_(ESTADOS_ACTIVOS),
+                Tiquete.decision_cancelacion.is_(None),
+            )
+        )
     )
-    comprados = [t for t in tiquetes if t.estado == EstadoTiquete.COMPRADO]
-    reservados = [t for t in tiquetes if t.estado == EstadoTiquete.RESERVADO]
-    ids_comprados = {t.id: (t.id_cliente, t.precio, t.id_compra) for t in comprados}
-    ids_reservas = {t.id_reserva for t in reservados if t.id_reserva}
-
-    cambiados = _liberar(db, comprados, EstadoTiquete.COMPRADO, EstadoTiquete.CANCELADO, ahora, devolver_cupos=devolver_cupos)
-    por_cliente: Counter = Counter()
-    ids_compras: set[int] = set()
-    for t in cambiados:
-        cliente, precio, id_compra = ids_comprados[t.id]
-        por_cliente[cliente] += precio
-        if id_compra:
-            ids_compras.add(id_compra)
-    for cliente, monto in por_cliente.items():
-        financiero.acreditar(db, financiero.obtener_o_crear_billetera(db, cliente).id, monto)
-
-    _liberar(db, reservados, EstadoTiquete.RESERVADO, EstadoTiquete.CANCELADO, ahora, devolver_cupos=devolver_cupos)
-
-    for id_compra in ids_compras:
-        compra = db.get(Compra, id_compra)
-        compra.estado = _estado_de_compra(compra)
-    for id_reserva in ids_reservas:
-        reserva = db.get(Reserva, id_reserva)
-        if reserva.estado == EstadoReserva.ACTIVA and not any(t.estado == EstadoTiquete.RESERVADO for t in reserva.tiquetes):
-            reserva.estado = EstadoReserva.CANCELADA
-    db.commit()
-    return {"tiquetes": len(tiquetes), "reintegrado": sum(por_cliente.values())}
+    ids = [t.id for t in tiquetes]
+    if ids:
+        db.execute(
+            update(Tiquete)
+            .where(Tiquete.id.in_(ids))
+            .values(decision_cancelacion=DecisionCancelacion.PENDIENTE, id_vuelo_cancelado=id_vuelo, checkin_en=None)
+        )
+        db.execute(
+            update(Pasabordo).where(Pasabordo.id_tiquete.in_(ids), Pasabordo.anulado_en.is_(None)).values(anulado_en=ahora)
+        )
+    db.flush()
+    db.expire_all()
+    return len(ids)
 
 
 # =========================================================================
@@ -692,3 +754,9 @@ def historial(
     operaciones.sort(key=lambda par: (par[0], par[1].id), reverse=True)
     inicio = (pagina - 1) * tamano
     return len(operaciones), [op for _, op in operaciones[inicio : inicio + tamano]]
+
+
+# Se engancha al punto de extension de cancelacion de vuelo para reintegrar compras (HU13).
+from app.modules.vuelos import service as vuelos_service  # diferido para evitar ciclo de importaciones
+
+vuelos_service.ALCANCELAR_VUELO.append(marcar_afectados_vuelo_cancelado)

@@ -3,6 +3,7 @@
 > **Nota tras la integración:** este documento es lo que el front **esperaba**. Lo que el backend **implementó** está en
 > [`CONTRATO_COMPRAS.md`](./CONTRATO_COMPRAS.md) (B1) y [`CONTRATO_ADMIN_VUELOS_NOTICIAS.md`](./CONTRATO_ADMIN_VUELOS_NOTICIAS.md) (noticias y administración de vuelos).
 > Las diferencias las absorben `features/compra/api.js`, `features/financiero/api.js` y `features/vuelos/api.js`.
+> **Actualizado por `CONTRATO_SPRINT3.md`** (§7 lista qué cambió): `PATCH /admin/vuelos/{id}/cancelar` ahora devuelve `{ vuelo, afectados }`, usa `causa` y ya no reintegra solo; los tiquetes traen `numero_silla`, `checkin_en`, `pasabordo`…; y el vuelo trae `precio_efectivo`. Lo demás de este documento sigue vigente.
 
 **Para quién:** B1 (compra, reserva, billetera, tarjetas) y B2 (vuelos de administrador y noticias).
 **Qué es:** lo que el frontend ya envía y espera, endpoint por endpoint, con los nombres de campo exactos. El front está construido contra **esta** forma y
@@ -38,7 +39,7 @@ Solo el rol `cliente` puede comprar/reservar/usar billetera (403 para root y adm
 
 ---
 ## 2. Compra y reserva — B1-11 … B1-15  (`src/features/compra/api.js`)
-**Ítem** = un vuelo (un tramo). Un trayecto completo (ida y vuelta) son **dos ítems**; cada uno genera su propia compra o reserva.
+**Ítem** = un viaje (uno o dos tramos). Un trayecto completo (ida y vuelta) es **un solo ítem** con `vuelo_id` y `vuelo_regreso_id`; genera una sola compra o reserva.
 ```json
 { "items": [ { "vuelo_id": 12, "clase": "economica",
                "viajeros": [ { "documento": "A12345", "nombres": "Ana María", "apellidos": "Gómez", "fecha_nacimiento": "1990-04-20",
@@ -63,7 +64,7 @@ Mismo cuerpo. Verifica saldo, descuenta de la billetera (precio × viajeros de c
   "total": 500000, "saldo": 1300000, "correo": "ana@correo.com" }
 ```
 Una compra por ítem. `correo` = dirección a la que se enviaron los códigos. **Atómico:** si un ítem falla, no se cobra nada.
-`tiquetes[].silla` (entero) es **opcional**: si B1-13 asigna silla aleatoria, el front la muestra cuando viene; las sillas y el mapa son de la Iteración 3.
+`tiquetes[].numero_silla` es **texto** (`"12A"`). El front **ya no envía** `asientos` ni `asientos_regreso`: el backend asigna una silla libre al azar por viajero y tramo al confirmar la compra o la reserva. Los asientos se generan en configuración **3-3 (A–F)**: A/F ventana, B/E medio, C/D pasillo. El flujo es `Viajeros → Carrito y pago → Confirmación`; el carrito no revalida disponibilidad porque la asignación es atómica en el backend. Los campos `asientos` siguen aceptándose en la API por compatibilidad, pero el cliente actual no los usa.
 
 ### Errores de reserva y compra
 | Regla del SRS / plan §7 | HTTP | `code` sugerido | Notas |
@@ -143,9 +144,9 @@ La billetera se crea con **saldo 0** al primer acceso del cliente (plan §7). El
 * Reglas que el front ya anticipa (y el backend debe imponer): solo si **no ha sucedido, no tiene tiquetes vendidos y no está realizado** (HU20 del documento); respuesta 409 con `message` si no se cumple.
 
 ### ✅ PATCH `/admin/vuelos/{id}/cancelar` — cancelar vuelo (B2-13)
-Cuerpo: `{}` o `{ "motivo": "Cierre del aeropuerto por tormenta" }`.
+Cuerpo: `{}` o `{ "motivo": "clima" }` (código de una causa prefijada; la lista completa está en `CONTRATO_VUELOS.md`).
 * Pasa el vuelo a `cancelado` y **libera los cupos**. No se cancela un vuelo `realizado` ni `sucedido` (409).
-* Con **tiquetes vendidos** solo se permite si hay **causa de fuerza mayor**: el front exige `motivo` (10–300 caracteres) en ese caso; el backend debe validarlo y responder 422/409 con `fields.motivo` o `message`.
+* Con **tiquetes vendidos** solo se permite con una causa prefijada: el front exige `motivo` en ese caso; el backend valida el código y responde 422 con `fields.motivo` si falta o es desconocido. La causa no se persiste.
 * Qué pasa con los tiquetes ya vendidos (reintegro o reubicación) queda fuera del plan del Sprint 2; pregunta 7.
 
 ### ✅ GET `/admin/vuelos/realizados` (B2-14)
@@ -153,8 +154,8 @@ Array (o `{ "items": [...] }`) de vuelos con `estado` `sucedido` | `realizado`, 
 
 ---
 ## Preguntas abiertas (necesitamos respuesta para cerrar el Sprint)
-1. **B1 — Depositar saldo.** B1-16 solo lista consultar saldo y tarjetas. Con saldo inicial 0 y sin pasarela real, **¿cómo recarga el cliente?** El front trae «Agregar saldo» (`POST /mi-billetera/saldo/agregar`, SRS RF02). Si no se implementa, un cliente nuevo no podrá comprar nunca. Decidir: ¿se agrega ese endpoint? (el botón se retira en `BilleteraPage.jsx` si no.)
-2. **B1 — «Establecer saldo».** El SRS RF03 pide poder *editar* el saldo (`PUT /mi-billetera/saldo`). En un sistema «listo para producción» editar el saldo libremente es un riesgo de fraude; recomendamos **solo** el depósito. Si ustedes no lo implementan, se quita el modo «Establecer saldo» del front.
+1. ✅ **B1 — Depositar saldo (resuelto).** Se implementa `POST /mi-billetera/agregar-saldo` (`monto > 0`); la billetera se crea con saldo 0 en el primer acceso. Sin esa recarga un cliente nuevo no podría comprar.
+2. ✅ **B1 — «Establecer saldo» (resuelto).** Se eligió **solo recargas**: se retiró `PUT /mi-billetera` y el modo «Establecer saldo» del front para evitar edición libre de saldo (SRS RF03). Todo cambio de saldo queda auditado internamente (recarga, compra o reintegro), sin exponer historial al cliente (RF19/RF20).
 3. **B1 — Rutas de tarjetas.** ¿`/tarjetas`, o `/mi-billetera/tarjetas`? El front usa `/tarjetas` (un solo cambio en `financiero/api.js`).
 4. **B1 — Enum de `genero`** y regla de `documento` (ver arriba).
 5. **B2 — `estado` en la edición.** B2-12 lista `estado` entre los campos editables, pero el documento de HU (HU20) y el SRS RF09 solo permiten editar **fecha, hora y costo**, y solo si el vuelo no ha sucedido ni tiene tiquetes. El front manda los seis campos del plan salvo `estado`, y bloquea el formulario cuando no se puede editar. El estado cambia por acciones propias (cancelar; sucedido/realizado automático). ¿Se confirma? Si el PO decide que solo fecha/hora/costo son editables, se quitan origen, destino y duración del formulario.

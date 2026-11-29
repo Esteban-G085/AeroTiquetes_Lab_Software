@@ -1,143 +1,363 @@
 """
-Logica de Noticias y suscripcion (HU11, B2-15).
+Noticias y suscripciones (Sprint 2, B2-15; HU11).
 
-* La noticia de un vuelo se crea SOLA al programarlo: `publicar_noticia` se registra en el punto de
-  extension `ALPROGRAMAR_VUELO` de `vuelos.service` (D19), dentro de la misma transaccion.
-* `publicar_faltantes` completa las de vuelos que ya existian (los de ejemplo) al arrancar la aplicacion.
-* Los correos a los suscritos se arman con `preparar_envios` (con la sesion abierta) y se envian en segundo
-  plano con `enviar`, igual que los de compras.
+* Al programar un vuelo se crea su noticia (gancho `ALPROGRAMAR_VUELO`, dentro de la misma transaccion)
+  y, ya guardado el vuelo, se avisa por correo a los suscriptores (`TRAS_PROGRAMAR_VUELO`, en segundo plano).
+   Las noticias manuales (`POST /admin/noticias`) avisan con el mismo servicio al publicarse.
+* Una noticia se muestra mientras el vuelo siga `programado` con salida futura y no hayan pasado
+  `DIAS_PUBLICADA` dias desde que se publico: la regla se calcula al consultar, no se guarda.
+* Cada correo lleva un enlace para cancelar la suscripcion sin iniciar sesion (token propio del cliente).
 """
+import html
+import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core import email as correo
+from app.core import email as email_module  # se llama como atributo: la suite de pruebas reemplaza `_enviar`
+from app.core.config import get_settings
+from app.core.db import session_scope
+from app.core.errors import AppError
 from app.modules.noticias.models import Noticia, Suscripcion
-from app.modules.noticias.schemas import CiudadNoticia, NoticiaOut, SuscripcionOut
-from app.modules.vuelos import service as vuelos
+from app.modules.usuarios.models import Usuario
+from app.modules.vuelos import service as vuelos_service
 from app.modules.vuelos.models import EstadoVuelo, Vuelo
 
-VIGENCIA = timedelta(days=8)  # RF05
-LIMITE = 100
-_BOGOTA = ZoneInfo("America/Bogota")
+logger = logging.getLogger("aerotiquetes.noticias")
 
-
-def _ahora() -> datetime:
-    return datetime.now(timezone.utc)
+DIAS_PUBLICADA = 8
+TAMANO_PAGINA = 50
+TAMANO_MAXIMO = 100
 
 
 # ---------------------------------------------------------------------------
-# Publicacion
+# Noticias
 # ---------------------------------------------------------------------------
+def _pesos(valor: int) -> str:
+    return "$" + f"{valor:,}".replace(",", ".")
+
+
+def _redactar(vuelo: Vuelo) -> tuple[str, str]:
+    """Titulo y contenido de la noticia, con la salida en la hora local de la ciudad de origen."""
+    salida = vuelo.salida_utc.astimezone(ZoneInfo(vuelo.origen.zona_horaria))
+    titulo = f"Nuevo vuelo {vuelo.origen.nombre} → {vuelo.destino.nombre}"
+    contenido = (
+        f"Ya puedes reservar el vuelo {vuelo.codigo} de {vuelo.origen.nombre} a {vuelo.destino.nombre}. "
+        f"Sale el {salida:%d/%m/%Y} a las {salida:%H:%M} (hora de {vuelo.origen.nombre}) "
+        f"y dura {vuelo.duracion_min // 60} h {vuelo.duracion_min % 60:02d} min. "
+        f"Precio por persona: {_pesos(vuelo.costo)}."
+    )
+    return titulo, contenido
+
+
 def publicar_noticia(db: Session, vuelo: Vuelo, publicada_en: datetime | None = None) -> Noticia:
-    """Crea la noticia del vuelo si no tiene una. No hace commit (lo hace quien programa el vuelo)."""
-    existente = db.scalar(select(Noticia).where(Noticia.id_vuelo == vuelo.id))
-    if existente is not None:
-        return existente
-    publicada = publicada_en or _ahora()
-    noticia = Noticia(id_vuelo=vuelo.id, tipo="vuelo", publicada_en=publicada, vigente_hasta=publicada + VIGENCIA)
+    """Crea la noticia del vuelo (no hace commit: lo hace quien programa el vuelo)."""
+    publicada = publicada_en or datetime.now(timezone.utc)
+    titulo, contenido = _redactar(vuelo)
+    noticia = Noticia(
+        id_vuelo=vuelo.id,
+        tipo="vuelo",
+        titulo=titulo,
+        contenido=contenido,
+        publicada_en=publicada,
+        vigente_hasta=publicada + timedelta(days=DIAS_PUBLICADA),
+    )
     db.add(noticia)
     db.flush()
     return noticia
 
 
-# Al programar un vuelo se publica su noticia (una sola vez aunque se importe dos veces el modulo).
-if publicar_noticia not in vuelos.ALPROGRAMAR_VUELO:
-    vuelos.ALPROGRAMAR_VUELO.append(publicar_noticia)
+def crear_noticia_manual(
+    db: Session,
+    *,
+    id_vuelo: int | None = None,
+    tipo: str = "vuelo",
+    titulo: str | None = None,
+    contenido: str | None = None,
+    imagen_url: str | None = None,
+    vigente_hasta: datetime | None = None,
+) -> Noticia:
+    """Crea una noticia manualmente (administrador). No hace commit: lo hace quien llama."""
+    publicada = datetime.now(timezone.utc)
+    noticia = Noticia(
+        id_vuelo=id_vuelo,
+        tipo=tipo,
+        titulo=titulo,
+        contenido=contenido,
+        imagen_url=imagen_url,
+        publicada_en=publicada,
+        vigente_hasta=vigente_hasta or (publicada + timedelta(days=DIAS_PUBLICADA)),
+    )
+    db.add(noticia)
+    db.flush()
+    return noticia
 
 
-def publicar_faltantes(db: Session, ahora: datetime | None = None) -> int:
-    """Noticias de los vuelos programados que aun no tienen (por ejemplo, los de ejemplo).
-
-    Solo vuelos futuros programados hace menos de 8 dias; la noticia queda con la fecha de programacion del vuelo,
-    asi no se vuelven a publicar vuelos viejos cada vez que arranca la aplicacion. Devuelve cuantas creo."""
-    ahora = ahora or _ahora()
-    ya = select(Noticia.id_vuelo)
-    vuelos_sin = db.scalars(
-        select(Vuelo).where(
+def publicar_noticias_faltantes(db: Session) -> int:
+    """Crea la noticia de los vuelos `programado` futuros que no la tienen (por ejemplo, los de los seeds)."""
+    ahora = datetime.now(timezone.utc)
+    # `NOT IN` con una subconsulta que contiene NULL (noticias manuales sin vuelo)
+    # devuelve UNKNOWN para todas las filas y no publica ninguna noticia.
+    # EXISTS correlacionado ignora esos NULL y ademas es mas rapido.
+    sin_noticia = ~exists(select(Noticia.id).where(Noticia.id_vuelo == Vuelo.id))
+    vuelos = db.scalars(
+        select(Vuelo)
+        .where(
             Vuelo.estado == EstadoVuelo.PROGRAMADO,
             Vuelo.salida_utc > ahora,
-            Vuelo.fecha_programacion > ahora - VIGENCIA,
-            Vuelo.id.not_in(ya),
+            Vuelo.fecha_programacion > ahora - timedelta(days=DIAS_PUBLICADA),
+            sin_noticia,
         )
+        .order_by(Vuelo.id)
     ).unique()
-    creadas = 0
-    for v in vuelos_sin:
-        publicar_noticia(db, v, v.fecha_programacion)
-        creadas += 1
-    if creadas:
-        db.commit()
-    return creadas
+    creadas = [publicar_noticia(db, v) for v in vuelos]
+    db.commit()
+    return len(creadas)
 
 
-# ---------------------------------------------------------------------------
-# Consulta
-# ---------------------------------------------------------------------------
-def _salida_out(n: Noticia, v: Vuelo) -> NoticiaOut:
-    return NoticiaOut(
-        id=n.id, tipo=n.tipo, titulo=n.titulo, vuelo_id=v.id,
-        origen=CiudadNoticia(ciudad=v.origen.nombre, codigo=v.origen.codigo),
-        destino=CiudadNoticia(ciudad=v.destino.nombre, codigo=v.destino.codigo),
-        salida=v.salida_utc, salida_zona=v.origen.zona_horaria, precio=v.costo, imagen_url=n.imagen_url,
-        publicada_en=n.publicada_en, vigente_hasta=n.vigente_hasta,
+def _visibles(ahora: datetime) -> list:
+    """Condiciones de vigencia.
+
+    Las noticias de vuelo se rigen por su vuelo (programado y con salida futura); las noticias manuales
+    (`id_vuelo` nulo) se rigen solo por `vigente_hasta`. En ambos casos se retiran a los DIAS_PUBLICADA.
+    """
+    return [
+        Noticia.eliminada_en.is_(None),
+        Noticia.publicada_en >= ahora - timedelta(days=DIAS_PUBLICADA),
+        Noticia.vigente_hasta > ahora,
+        or_(
+            Noticia.id_vuelo.is_(None),
+            and_(Vuelo.estado == EstadoVuelo.PROGRAMADO, Vuelo.salida_utc > ahora),
+        ),
+    ]
+
+
+def listar_noticias(
+    db: Session, pagina: int = 1, tamano: int = TAMANO_PAGINA, ahora: datetime | None = None
+) -> tuple[int, list[Noticia]]:
+    """Noticias vigentes, la mas reciente primero, paginadas."""
+    ahora = ahora or datetime.now(timezone.utc)
+    base = select(Noticia).outerjoin(Vuelo, Vuelo.id == Noticia.id_vuelo).where(*_visibles(ahora))
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    filas = db.scalars(
+        base.order_by(Noticia.publicada_en.desc(), Noticia.id.desc())
+        .limit(tamano)
+        .offset((pagina - 1) * tamano)
+    ).unique()
+    return total, list(filas)
+
+
+def obtener_noticia(db: Session, id_noticia: int, ahora: datetime | None = None) -> Noticia | None:
+    """Una noticia vigente; None si no existe o ya no se muestra."""
+    ahora = ahora or datetime.now(timezone.utc)
+    consulta = (
+        select(Noticia)
+        .outerjoin(Vuelo, Vuelo.id == Noticia.id_vuelo)
+        .where(Noticia.id == id_noticia, *_visibles(ahora))
     )
+    return db.scalars(consulta).unique().first()
 
 
-def listar_vigentes(db: Session, ahora: datetime | None = None) -> list[NoticiaOut]:
-    """Noticias vigentes (RF05, RF06): publicadas hace menos de 8 dias y de un vuelo que sigue programado."""
-    ahora = ahora or _ahora()
-    filas = db.execute(
-        select(Noticia, Vuelo)
-        .join(Vuelo, Vuelo.id == Noticia.id_vuelo)
-        .where(Noticia.vigente_hasta > ahora, Vuelo.estado == EstadoVuelo.PROGRAMADO, Vuelo.salida_utc > ahora)
+def listar_vigentes(db: Session, ahora: datetime | None = None) -> list[Noticia]:
+    """Devuelve las noticias vigentes (con o sin vuelo, dentro de su plazo de publicacion)."""
+    ahora = ahora or datetime.now(timezone.utc)
+    consulta = (
+        select(Noticia)
+        .outerjoin(Vuelo, Vuelo.id == Noticia.id_vuelo)
+        .where(*_visibles(ahora))
         .order_by(Noticia.publicada_en.desc(), Noticia.id.desc())
-        .limit(LIMITE)
-    ).unique()
-    return [_salida_out(n, v) for n, v in filas]
-
-
-# ---------------------------------------------------------------------------
-# Suscripcion (solo clientes)
-# ---------------------------------------------------------------------------
-def obtener_suscripcion(db: Session, cliente) -> SuscripcionOut:
-    """`correo` es el de la suscripcion si existe; si no, el de la cuenta (para precargar el formulario)."""
-    s = db.scalar(select(Suscripcion).where(Suscripcion.id_cliente == cliente.id))
-    return SuscripcionOut(suscrito=s is not None, correo=s.correo if s else cliente.correo)
-
-
-def suscribir(db: Session, cliente, direccion: str) -> SuscripcionOut:
-    direccion = direccion.strip().lower()
-    s = db.scalar(select(Suscripcion).where(Suscripcion.id_cliente == cliente.id))
-    if s is None:
-        db.add(Suscripcion(id_cliente=cliente.id, correo=direccion))
-    else:
-        s.correo = direccion
-    db.commit()
-    return SuscripcionOut(suscrito=True, correo=direccion)
-
-
-def cancelar_suscripcion(db: Session, cliente) -> None:
-    db.execute(delete(Suscripcion).where(Suscripcion.id_cliente == cliente.id))
-    db.commit()
-
-
-# ---------------------------------------------------------------------------
-# Correos a los suscritos
-# ---------------------------------------------------------------------------
-def preparar_envios(db: Session, vuelo: Vuelo) -> list[dict]:
-    """Un correo por suscripcion con los datos del vuelo nuevo (copiados: el envio ya no toca la base)."""
-    direcciones = sorted(set(db.scalars(select(Suscripcion.correo))))
-    if not direcciones:
-        return []
-    datos = dict(
-        codigo=vuelo.codigo, ruta=f"{vuelo.origen.nombre} → {vuelo.destino.nombre}",
-        salida=vuelo.salida_utc.astimezone(_BOGOTA).strftime("%d/%m/%Y %H:%M"), precio=vuelo.costo,
     )
-    return [dict(correo=d, **datos) for d in direcciones]
+    return list(db.scalars(consulta).unique())
 
 
-def enviar(envios: list[dict]) -> None:
-    for e in envios:
-        correo.enviar_noticia_vuelo(**e)
+def eliminar_noticia(db: Session, id_noticia: int) -> bool:
+    """Borrado logico de una noticia (solo administrador, ver router).
+
+    Devuelve True si la noticia existia (incluso si ya estaba eliminada) y False
+    si el id no corresponde a ninguna noticia, para que el router responda 404.
+    La fila se conserva: asi `publicar_noticias_faltantes` no regenera la
+    noticia automatica del vuelo al reiniciar o en el ciclo de 60 s.
+    """
+    noticia = db.get(Noticia, id_noticia)
+    if noticia is None:
+        return False
+    if noticia.eliminada_en is None:
+        noticia.eliminada_en = datetime.now(timezone.utc)
+        db.commit()
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Suscripciones
+# ---------------------------------------------------------------------------
+def _nuevo_token() -> str:
+    return secrets.token_urlsafe(32)  # 43 caracteres
+
+
+def _de_cliente(db: Session, id_cliente: int) -> Suscripcion | None:
+    return db.scalar(select(Suscripcion).where(Suscripcion.id_cliente == id_cliente))
+
+
+def estado_suscripcion(db: Session, id_cliente: int) -> Suscripcion | None:
+    """La suscripcion activa del cliente, o None."""
+    sus = _de_cliente(db, id_cliente)
+    return sus if sus is not None and sus.activa else None
+
+
+def suscribir(db: Session, id_cliente: int, correo: str) -> Suscripcion:
+    """Suscribe al cliente con un correo. Si ya lo esta no cambia nada; si se habia dado de baja, se reactiva."""
+    correo = correo.strip().lower()
+    sus = _de_cliente(db, id_cliente)
+    if sus is None:
+        sus = Suscripcion(
+            id_cliente=id_cliente, correo=correo, activa=True, token_cancelacion=_nuevo_token()
+        )
+        db.add(sus)
+    elif not sus.activa:
+        sus.activa = True
+        sus.cancelada_en = None
+        sus.creada_en = datetime.now(timezone.utc)
+        sus.token_cancelacion = _nuevo_token()
+    sus.correo = correo
+    db.commit()
+    db.refresh(sus)
+    return sus
+
+
+def _dar_de_baja(db: Session, sus: Suscripcion | None) -> None:
+    if sus is not None and sus.activa:
+        sus.activa = False
+        sus.cancelada_en = datetime.now(timezone.utc)
+        db.commit()
+
+
+def cancelar_suscripcion(db: Session, id_cliente: int) -> None:
+    """Cancela la suscripcion del cliente autenticado. Es idempotente."""
+    _dar_de_baja(db, _de_cliente(db, id_cliente))
+
+
+def cancelar_por_token(db: Session, token: str) -> None:
+    """Cancela desde el enlace del correo (sin sesion). Token desconocido: 404 `token_invalido`.
+
+    Si ya estaba cancelada responde igual (el enlace se puede abrir dos veces).
+    """
+    sus = db.scalar(select(Suscripcion).where(Suscripcion.token_cancelacion == token))
+    if sus is None:
+        raise AppError("El enlace de cancelacion no es valido.", status_code=404, code="token_invalido")
+    _dar_de_baja(db, sus)
+
+
+# ---------------------------------------------------------------------------
+# Correo a suscriptores
+# ---------------------------------------------------------------------------
+def notificar_suscriptores_de_noticia(id_noticia: int) -> int:
+    """Envia una noticia concreta a cada suscriptor activo. Devuelve cuantos correos intento enviar.
+
+    Corre en segundo plano con su propia sesion y NUNCA lanza: un fallo de correo o de base de datos se
+    registra y no afecta a quien publico la noticia.
+    """
+    try:
+        with session_scope() as db:
+            noticia = db.scalar(select(Noticia).where(Noticia.id == id_noticia, Noticia.eliminada_en.is_(None)))
+            if noticia is None:
+                return 0
+            destinatarios = db.execute(
+                select(Suscripcion.correo, Suscripcion.token_cancelacion)
+                .where(Suscripcion.activa.is_(True), Suscripcion.correo.is_not(None))
+            ).all()
+            titulo = noticia.titulo or "Nuevo vuelo disponible"
+            contenido = noticia.contenido or ""
+    except Exception:
+        logger.exception("No se pudo preparar el aviso de la noticia %s", id_noticia)
+        return 0
+
+    frontend = get_settings().FRONTEND_URL
+    enviados = 0
+    for correo, token in destinatarios:
+        try:
+            enlace = f"{frontend}/cancelar-suscripcion?token={token}"
+            cuerpo = email_module._plantilla(
+                titulo=html.escape(titulo),
+                mensaje_html=(
+                    f"{html.escape(contenido)} <br><br>"
+                    f'<span style="font-size:12px;color:#666;">Recibes este correo porque te suscribiste a las '
+                    f'noticias de AeroTiquetes. <a href="{enlace}">Cancelar suscripcion</a></span>'
+                ),
+                boton_texto="Ver noticias",
+                boton_url=f"{frontend}/noticias",
+            )
+            email_module._enviar(correo, f"{titulo} - AeroTiquetes", cuerpo)
+            enviados += 1
+        except Exception:
+            logger.exception("No se pudo avisar la noticia %s a un suscriptor", id_noticia)
+    return enviados
+
+
+def notificar_suscriptores(id_vuelo: int) -> int:
+    """Avisa de la noticia automatica de un vuelo (gancho `TRAS_PROGRAMAR_VUELO`).
+
+    Conserva la firma que espera quien programa vuelos y delega en la funcion
+    comun. Si la noticia fue borrada logicamente no se envia nada.
+    """
+    try:
+        with session_scope() as db:
+            id_noticia = db.scalar(
+                select(Noticia.id)
+                .where(Noticia.id_vuelo == id_vuelo, Noticia.eliminada_en.is_(None))
+                .order_by(Noticia.id)
+            )
+    except Exception:
+        logger.exception("No se pudo buscar la noticia del vuelo %s", id_vuelo)
+        return 0
+    if id_noticia is None:
+        return 0
+    return notificar_suscriptores_de_noticia(id_noticia)
+
+
+def noticia_a_schema(noticia: Noticia, vuelo: Vuelo | None = None) -> dict:
+    """Construye un diccionario con los campos de NoticiaOut a partir de un Noticia y su Vuelo relacionado."""
+    datos = {
+        "id": noticia.id,
+        "tipo": noticia.tipo,
+        "titulo": noticia.titulo,
+        "contenido": noticia.contenido,
+    }
+    if vuelo is not None:
+        datos.update({
+            "vuelo_id": noticia.id_vuelo,
+            "origen": {"ciudad": vuelo.origen.nombre, "codigo": vuelo.origen.codigo},
+            "destino": {"ciudad": vuelo.destino.nombre, "codigo": vuelo.destino.codigo},
+            "salida": vuelo.salida_utc,
+            "salida_zona": vuelo.origen.zona_horaria,
+            "precio": vuelo.costo,
+            "moneda": "COP",
+        })
+    else:
+        datos.update({
+            "vuelo_id": noticia.id_vuelo,
+            "origen": {"ciudad": "", "codigo": ""},
+            "destino": {"ciudad": "", "codigo": ""},
+            "salida": noticia.publicada_en,
+            "salida_zona": "America/Bogota",
+            "precio": 0,
+            "moneda": "COP",
+        })
+    datos.update({
+        "imagen_url": noticia.imagen_url,
+        "publicada_en": noticia.publicada_en,
+        "vigente_hasta": noticia.vigente_hasta,
+        "descuento_pct": None,
+        "precio_original": None,
+    })
+    return datos
+
+
+# Alias para compatibilidad con el nombre usado en las pruebas.
+publicar_faltantes = publicar_noticias_faltantes
+
+# Se enganchan al programar un vuelo (ver `vuelos.service.ALPROGRAMAR_VUELO` y `TRAS_PROGRAMAR_VUELO`).
+vuelos_service.ALPROGRAMAR_VUELO.append(publicar_noticia)
+vuelos_service.TRAS_PROGRAMAR_VUELO.append(notificar_suscriptores)

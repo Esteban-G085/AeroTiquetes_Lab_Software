@@ -22,23 +22,47 @@ from app.core.errors import register_error_handlers
 from app.modules.busqueda.router import router as busqueda_router
 from app.modules.catalogos import models as _catalogos_models  # noqa: F401
 from app.modules.catalogos.router import router as catalogos_router
-from app.modules.catalogos.seeds import asegurar_paises
+from app.modules.catalogos.seeds import (
+    asegurar_ciudades_facturacion,
+    asegurar_departamentos,
+    asegurar_paises,
+)
 from app.modules.compras.router import router as compras_router
 from app.modules.compras.service import vencer_reservas
+from app.modules.financiero import models as _financiero_models  # noqa: F401
 from app.modules.financiero.router import router as financiero_router
+from app.modules.mensajeria.router import router as mensajeria_router
 from app.modules.noticias import service as noticias_service
 from app.modules.noticias.router import router as noticias_router
+from app.modules.notificaciones import models as _notificaciones_models  # noqa: F401
+from app.modules.notificaciones.service import enviar_pendientes
+from app.modules.tiquetes.router import router as tiquetes_router
 from app.modules.usuarios.router import router as usuarios_router
 from app.modules.usuarios.service import asegurar_root_por_defecto
 from app.modules.vuelos.router import router as vuelos_router
 from app.modules.vuelos.seeds import asegurar_ciudades
-from app.modules.vuelos.service import actualizar_estados
+from app.modules.vuelos.service import sincronizar_estados
 
 settings = get_settings()
 
-# Logs de la aplicacion visibles en la terminal (por ejemplo, si un correo no se
-# pudo enviar). Sin esto, los INFO de `aerotiquetes.email` no se muestran.
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+# Cada cuanto se actualizan los estados de los vuelos por el paso del tiempo (HU14).
+INTERVALO_ESTADOS_SEGUNDOS = 15 * 60
+
+
+def _sincronizar_estados() -> None:
+    with session_scope() as db:
+        cambiados = sincronizar_estados(db)
+    if cambiados:
+        logging.getLogger("aerotiquetes.vuelos").info("Estados de vuelos actualizados: %s", cambiados)
+
+
+async def _ciclo_estados() -> None:
+    while True:
+        await asyncio.sleep(INTERVALO_ESTADOS_SEGUNDOS)
+        try:
+            await asyncio.to_thread(_sincronizar_estados)
+        except Exception:  # un fallo puntual no debe detener el ciclo
+            logging.getLogger("aerotiquetes.vuelos").exception("No se pudieron actualizar los estados de vuelos")
 
 
 INTERVALO_LIBERAR_RESERVAS_SEG = 60
@@ -47,7 +71,7 @@ INTERVALO_LIBERAR_RESERVAS_SEG = 60
 def _liberar_reservas_vencidas() -> None:
     with session_scope() as db:
         vencer_reservas(db)
-        actualizar_estados(db)  # programado -> sucedido -> realizado (HU22)
+        noticias_service.publicar_noticias_faltantes(db)  # noticias de los vuelos que ya existian (HU11)
 
 
 async def _liberar_reservas_periodicamente() -> None:
@@ -59,37 +83,87 @@ async def _liberar_reservas_periodicamente() -> None:
             logging.getLogger("aerotiquetes.reservas").exception("No se pudieron liberar las reservas vencidas")
 
 
+INTERVALO_CORREOS_SEG = 30
+
+
+def _reenviar_correos_pendientes() -> None:
+    with session_scope() as db:
+        enviados = enviar_pendientes(db)
+    if enviados:
+        logging.getLogger("aerotiquetes.notificaciones").info("Correos reenviados: %s", enviados)
+
+
+async def _ciclo_correos() -> None:
+    while True:
+        await asyncio.sleep(INTERVALO_CORREOS_SEG)
+        try:
+            await asyncio.to_thread(_reenviar_correos_pendientes)
+        except Exception:  # un fallo de SMTP no debe detener el worker
+            logging.getLogger("aerotiquetes.notificaciones").exception("No se pudieron reenviar correos pendientes")
+
+
+# Logs de la aplicacion visibles en la terminal (por ejemplo, si un correo no se
+# pudo enviar). Sin esto, los INFO de `aerotiquetes.email` no se muestran.
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings.validar_seguridad_produccion()  # secretos de ejemplo prohibidos en produccion
+    settings.validar_correo()  # Gmail remoto necesita credenciales y TLS; Mailpit se omite
+    logging.getLogger("aerotiquetes.email").info(
+        "Correo configurado: %s:%s (usuario %s)",
+        settings.SMTP_HOST,
+        settings.SMTP_PORT,
+        "configurado" if settings.SMTP_USER else "sin configurar",
+    )
     # Arranque: root por defecto (R17-19) y catalogos, todos idempotentes
     # para que correr la app varias veces no duplique nada.
     with session_scope() as db:
         asegurar_root_por_defecto(db)
-        asegurar_ciudades(db)  # catalogo de ciudades (B2-04), idempotente
-        asegurar_paises(db)  # catalogo de paises para lugar de nacimiento
-        noticias_service.publicar_faltantes(db)  # noticias de los vuelos que ya existian (HU11)
-    # Tarea periodica: libera las reservas vencidas aunque nadie consulte (los cupos que ve la
-    # busqueda salen de `vuelo.cupos_*`). Ademas, cada peticion de compras vence las suyas.
+        asegurar_paises(db)  # paises para lugar de nacimiento y facturacion
+        asegurar_departamentos(db)  # departamentos/regiones de cada pais
+        asegurar_ciudades(db)  # ciudades de vuelos (B2-04) con su region ya vinculada
+        asegurar_ciudades_facturacion(db)  # ciudades de facturacion del exterior
+        sincronizar_estados(db)  # programado -> sucedido -> realizado segun la hora (HU14)
+        noticias_service.publicar_noticias_faltantes(db)  # noticias de los vuelos que ya existian (HU11)
+    _reenviar_correos_pendientes()  # vaciar la bandeja antes de arrancar los ciclos
+    ciclo = asyncio.create_task(_ciclo_estados())
     tarea = asyncio.create_task(_liberar_reservas_periodicamente())
+    ciclo_correos = asyncio.create_task(_ciclo_correos())
     try:
         yield
     finally:
+        ciclo.cancel()
         tarea.cancel()
+        ciclo_correos.cancel()
 
 
 app = FastAPI(
     title="AeroTiquetes API",
     description=(
         "Sistema de gestion de compra y reserva de tiquetes aereos en linea. "
-        "Usuarios (cuentas), Vuelos/Busqueda, Compra y reserva, Gestion financiera y Noticias."
+        "Usuarios (cuentas), Vuelos/Busqueda, Compra y reserva, Gestion financiera, Noticias, "
+        "Tiquetes (sillas, check-in y pasabordo), Promociones, Cancelacion de vuelo y Mensajeria."
     ),
     version="0.1.0",
     lifespan=lifespan,
 )
 
+# Origenes permitidos: los configurados mas la URL del front (evita duplicar el
+# dominio real si se cambio solo FRONTEND_URL). En desarrollo se admiten ademas
+# las IPs locales de Vite, porque el puerto puede cambiar si 5173 esta ocupado.
+# En produccion NO hay regex local: solo los orígenes declarados explicitamente.
+_ORIGENES = list(dict.fromkeys([*settings.CORS_ORIGINS, settings.FRONTEND_URL]))
+_REGEX_LOCAL = (
+    r"^http://(?:localhost|127\.0\.0\.1|\[::1\]|"
+    r"192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|"
+    r"172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)(?::\d+)?$"
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
+    allow_origins=_ORIGENES,
+    allow_origin_regex=None if settings.es_produccion else _REGEX_LOCAL,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -105,9 +179,11 @@ app.include_router(usuarios_router)
 app.include_router(vuelos_router)
 app.include_router(busqueda_router)
 app.include_router(catalogos_router)
-app.include_router(financiero_router)
 app.include_router(compras_router)
+app.include_router(financiero_router)
 app.include_router(noticias_router)
+app.include_router(tiquetes_router)
+app.include_router(mensajeria_router)
 
 
 @app.get("/salud", tags=["Sistema"])
