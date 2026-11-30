@@ -9,6 +9,11 @@ import { precioConDescuento, validarPorcentaje } from '../rules'
 /**
  * Aplicar o quitar la promoción de UN vuelo (HU25). Una sola promoción activa por vuelo: aplicar otra desactiva la anterior (sin borrarla).
  * El descuento vale hasta la salida del vuelo, sobre la tarifa vigente de ambas clases, y no cambia el costo base ni los tiquetes ya vendidos.
+ *
+ * Convive con `PromocionPanel` a propósito: este diálogo se abre desde la tabla del panel de administración
+ * (`VuelosAdminPage`, vuelo ya adaptado), mientras que el panel se usa en la ficha de consulta
+ * (`ConsultarVueloPage`, `VueloOut` crudo). Ambos llaman a los MISMOS endpoints de `vuelos/api.js`;
+ * si cambia la regla de negocio, se toca `vuelos/rules.js`, no cada componente por separado.
  */
 export default function PromocionDialog({ vuelo, onClose, onDone }) {
   // El formulario vive en un hijo con `key`: cada vuelo abre limpio sin efectos de reinicio.

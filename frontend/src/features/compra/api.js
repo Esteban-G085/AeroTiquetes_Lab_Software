@@ -15,6 +15,8 @@ const trim = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k,
 /** Vuelo del backend (VueloOut de B2 o VueloResumen de B1) → vuelo con la forma que usan las pantallas. */
 export function adaptarVuelo(v, extra = {}) {
   const cupos = v.cupos_economica != null && v.cupos_primera != null ? v.cupos_economica + v.cupos_primera : undefined
+  const efectivaEconomica = v.costo_efectivo ?? v.precio_efectivo
+  const efectivaPrimera = v.costo_primera_efectivo ?? v.precio_primera_efectivo
   return {
     id: v.id,
     codigo: v.codigo,
@@ -29,6 +31,12 @@ export function adaptarVuelo(v, extra = {}) {
     duracion_min: v.duracion_min ?? Math.round((Date.parse(v.llegada_utc) - Date.parse(v.salida_utc)) / 60_000),
     precio: v.costo ?? extra.precio ?? 0,
     precio_primera: v.costo_primera ?? extra.precio_primera ?? v.costo ?? extra.precio ?? 0,
+    // HU25: el backend ya calcula la tarifa con descuento (`costo_efectivo*`). Si se pierde aquí,
+    // `precioEfectivo()` cae a la tarifa base y la compra muestra un total distinto del que cobra
+    // el backend (que sí aplica la promoción al reservar/comprar).
+    ...(efectivaEconomica != null ? { precio_efectivo: efectivaEconomica } : {}),
+    ...(efectivaPrimera != null ? { precio_primera_efectivo: efectivaPrimera } : {}),
+    promocion: v.promocion ?? null,
     moneda: 'COP',
     cupos_disponibles: cupos,
     tiquetes_cliente: v.tiquetes_cliente ?? 0,
@@ -144,9 +152,16 @@ export function agruparOperacion(op) {
     const activos = todos.filter((t) => t.estado !== 'cancelado' && t.estado !== 'vencido')
     const mostrados = activos.length ? activos : todos
     const primero = todos[0]
-    // El precio del tiquete ya corresponde a su clase: se replica en ambos campos para que
-    // `precioParaClase` no vuelva a consultar la tarifa general del vuelo en el historial.
-    const vuelo = adaptarVuelo(primero.vuelo, { precio: primero.precio, precio_primera: primero.precio })
+    // El precio del tiquete ya es el final (con promoción si la hubo): se replica en todos los
+    // campos de tarifa para que el historial no muestre una promoción antigua ni recompute el
+    // precio general del vuelo.
+    const vuelo = adaptarVuelo(primero.vuelo, {
+      precio: primero.precio,
+      precio_primera: primero.precio,
+      precio_efectivo: primero.precio,
+      precio_primera_efectivo: primero.precio,
+      promocion: null,
+    })
     let estado
     if (esCompra) {
       estado = !activos.length ? 'cancelada' : ['sucedido', 'realizado'].includes(vuelo.estado) ? 'realizada' : 'confirmada'

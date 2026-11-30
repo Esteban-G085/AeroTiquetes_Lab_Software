@@ -50,6 +50,27 @@ describe('ReservaCompraPage (HU6 / HU7)', () => {
     expect(screen.getAllByText(/200\.000/).length).toBeGreaterThan(0)
   })
 
+  it('HU25: un payload crudo del backend conserva el descuento hasta el resumen', async () => {
+    // Pasa por el adaptador REAL: el test anterior usaba un vuelo ya adaptado y no cubría la
+    // pérdida de `costo_efectivo` entre la API y la pantalla.
+    const { adaptarVuelo } = await vi.importActual('../api')
+    const crudo = {
+      id: 12, codigo: 'AT-204', tipo: 'nacional', estado: 'programado',
+      origen: { nombre: 'Bogotá', codigo: 'BOG', zona_horaria: 'America/Bogota' },
+      destino: { nombre: 'Medellín', codigo: 'MDE', zona_horaria: 'America/Bogota' },
+      salida_utc: '2027-03-12T13:15:00Z', llegada_utc: '2027-03-12T14:10:00Z', duracion_min: 55,
+      costo: 250000, costo_primera: 400000,
+      costo_efectivo: 200000, costo_primera_efectivo: 320000,
+      promocion: { porcentaje: 20 },
+      cupos_economica: 30, cupos_primera: 10,
+    }
+    api.obtenerVuelo.mockResolvedValue(adaptarVuelo(crudo))
+    renderWithProviders(<AppRouter />, { route: `/comprar/${crudo.id}` })
+    await screen.findByRole('heading', { level: 1, name: 'Bogotá a Medellín' })
+    expect(screen.getByText(/con promoción, antes/)).toBeInTheDocument()
+    expect(screen.getAllByText(/200\.000/).length).toBeGreaterThan(0)
+  })
+
   it('pide los 9 datos obligatorios del viajero y no avanza si faltan', async () => {
     await open()
     await userEvent.click(screen.getByRole('button', { name: 'Agregar al carrito' }))

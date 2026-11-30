@@ -3,8 +3,8 @@ Modelos de Noticias y suscripcion (Sprint 2, B2-11).
 
     noticia      se crea sola al programar un vuelo (HU11)
     suscripcion  un cliente recibe por correo las noticias nuevas; se cancela cuando quiera
-    mensaje      cliente -> administrador   (SOLO LA TABLA: se usa en las Iteraciones 3 y 4)
-    respuesta    administrador -> cliente   (SOLO LA TABLA: se usa en las Iteraciones 4)
+    mensaje      cliente -> administrador   (Sprint 3, HU32: tabla canónica en `modules.mensajeria`)
+    respuesta    administrador -> cliente   (Sprint 3, HU33: tabla canónica en `modules.mensajeria`)
 
 Decisiones:
 

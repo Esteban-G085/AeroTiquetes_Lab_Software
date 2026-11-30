@@ -1,5 +1,6 @@
 import { http } from '@/services/http'
 import { ApiError } from '@/services/apiError'
+import { precioEfectivo } from '@/utils/precio'
 import {
   adaptarError, adaptarVuelo, agruparOperacion, cancelarCompra, cancelarReserva, crearCompra, crearReserva,
   listarVuelosRegreso, obtenerHistorial, obtenerVuelo, pagarReserva,
@@ -54,6 +55,53 @@ describe('adaptarVuelo', () => {
     expect(v.cupos_disponibles).toBeUndefined()
     expect(v.precio).toBe(250000)
     expect(v.duracion_min).toBe(65)
+  })
+})
+
+describe('HU25: la promoción llega a la compra', () => {
+  const VUELO_PROMO = {
+    ...VUELO_B2,
+    costo_primera: 450000,
+    costo_efectivo: 225000,
+    costo_primera_efectivo: 337500,
+    promocion: { porcentaje: 25 },
+  }
+
+  it('adaptarVuelo conserva las tarifas efectivas del backend', () => {
+    const v = adaptarVuelo(VUELO_PROMO)
+    expect(v).toMatchObject({
+      precio: 300000,
+      precio_efectivo: 225000,
+      precio_primera: 450000,
+      precio_primera_efectivo: 337500,
+      promocion: { porcentaje: 25 },
+    })
+    expect(precioEfectivo(v)).toBe(225000)
+    expect(precioEfectivo(v, 'primera')).toBe(337500)
+  })
+
+  it('obtenerVuelo no pierde la promoción al adaptar la respuesta', async () => {
+    http.get.mockImplementation(async (url) => (
+      url === '/vuelos/7' ? { data: VUELO_PROMO } : { data: { vuelo_id: 7, activos: 0 } }
+    ))
+    const v = await obtenerVuelo(7)
+    expect(precioEfectivo(v)).toBe(225000)
+    expect(v.promocion).toEqual({ porcentaje: 25 })
+  })
+
+  it('listarVuelosRegreso conserva la promoción en el vuelo de vuelta', async () => {
+    http.get.mockResolvedValue({ data: [{ ...VUELO_PROMO, id: 9 }] })
+    const [v] = await listarVuelosRegreso(7)
+    expect(precioEfectivo(v)).toBe(225000)
+  })
+
+  it('el historial usa el precio pagado del tiquete, no una promoción antigua', () => {
+    const [grupo] = agruparOperacion({
+      id: 9, tipo: 'compra', estado: 'pagada', creada_en: '2026-11-11T15:00:00Z', expira_en: null,
+      tiquetes: [TIQUETE(1, 7, { vuelo: { ...VUELO_PROMO, id: 7 } })],
+    })
+    expect(grupo.vuelo.promocion).toBeNull()
+    expect(precioEfectivo(grupo.vuelo)).toBe(300000)
   })
 })
 

@@ -17,7 +17,7 @@ export async function listarMisMensajes() {
   return asList(data)
 }
 
-/** GET /admin/mensajes (administrador) → MensajeOut[]. 🔜 NO está en el plan: hace falta para elegir a qué mensaje responder (pregunta 8). */
+/** GET /admin/mensajes (administrador) → MensajeOut[]: lista de mensajes a los que se puede responder. */
 export async function listarMensajesAdmin() {
   const { data } = await http.get('/admin/mensajes')
   return asList(data)

@@ -10,6 +10,10 @@ import { evaluarPromocion, validarPromocion } from '../rules'
  * Los precios mostrados vienen del backend (`costo_efectivo` / `costo_primera_efectivo`, con aliases
  * `precio_efectivo_*` para el panel B2); el front no calcula descuentos.
  * `onCambio` recarga la ficha para que el panel y la tabla reflejen el estado guardado.
+ *
+ * Convive con `PromocionDialog` a propósito: este panel vive en la ficha de consulta y recibe el
+ * `VueloOut` crudo; el diálogo se abre desde la tabla de `VuelosAdminPage` con un vuelo adaptado.
+ * Comparten `vuelos/api.js` y `vuelos/rules.js`, que son la única fuente de la regla de negocio.
  */
 export default function PromocionPanel({ vuelo, onCambio }) {
   const toast = useToast()
