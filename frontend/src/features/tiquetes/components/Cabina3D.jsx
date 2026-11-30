@@ -152,7 +152,7 @@ export default function Cabina3D({
             </div>
             <p className="c3d-note">{nota}</p>
             <button type="button" className="c3d-btn" disabled={!elegible} onClick={confirmar}>
-              {confirmada ? '✓ Silla elegida' : etiquetaConfirmar}
+              {confirmada ? 'Silla confirmada' : etiquetaConfirmar}
             </button>
           </>
         )}

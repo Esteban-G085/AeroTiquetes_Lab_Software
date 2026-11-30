@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EmptyState, ErrorState } from '@/components/feedback'
-import { Notice, Select } from '@/components/ui'
+import { Notice, Paginacion, Select } from '@/components/ui'
 import { PageHeader } from '@/components/layout'
 import { ESTADO_OPCIONES } from '@/domain/estados'
 import { ciudadesDeColombia, ciudadesDelExterior } from '@/utils/ciudadesOpciones'
@@ -21,8 +21,9 @@ const opcionesDe = (ciudades) => ciudades.map((c) => ({ value: c.codigo, label: 
 export default function VuelosAdminPage() {
   const { ciudades, status: ciudadesStatus } = useCiudades()
   const [filtros, setFiltros] = useState(FILTROS_VACIOS)
-  const [resultado, setResultado] = useState({ status: 'loading', vuelos: [], error: null })
+  const [resultado, setResultado] = useState({ status: 'loading', vuelos: [], total: 0, pagina: 1, tamano: 50, error: null })
   const [intento, setIntento] = useState(0)
+  const [pagina, setPagina] = useState(1)
   const [promo, setPromo] = useState(null)
 
   const clave = JSON.stringify(filtros)
@@ -30,13 +31,16 @@ export default function VuelosAdminPage() {
   useEffect(() => {
     let vivo = true
     setResultado((r) => ({ ...r, status: 'loading', error: null }))
-    listarVuelos(JSON.parse(clave))
-      .then(({ items }) => { if (vivo) setResultado({ status: 'ready', vuelos: items, error: null }) })
+    listarVuelos({ ...JSON.parse(clave), pagina })
+      .then(({ items, total, pagina: actual, tamano }) => {
+        if (vivo) setResultado({ status: 'ready', vuelos: items, total, pagina: actual, tamano, error: null })
+      })
       .catch((error) => { if (vivo) setResultado({ status: 'error', vuelos: [], error }) })
     return () => { vivo = false }
-  }, [clave, intento])
+  }, [clave, intento, pagina])
 
-  const set = (campo) => (e) => setFiltros((f) => ({ ...f, [campo]: e.target.value }))
+  const set = (campo) => (e) => { setPagina(1); setFiltros((f) => ({ ...f, [campo]: e.target.value })) }
+  const limpiar = () => { setFiltros(FILTROS_VACIOS); setPagina(1) }
 
   return (
     <div className="vu-page">
@@ -65,10 +69,12 @@ export default function VuelosAdminPage() {
           options={opcionesDe(ciudadesDeColombia(ciudades))} />
         <Select label="Destino" value={filtros.destino} onChange={set('destino')} placeholder="Todos"
           options={opcionesDe([...ciudadesDeColombia(ciudades), ...ciudadesDelExterior(ciudades)])} />
-        <button type="button" className="btn btn-outline-secondary vu-filters__clear" onClick={() => setFiltros(FILTROS_VACIOS)}>
+        <button type="button" className="btn btn-outline-secondary vu-filters__clear" onClick={limpiar}>
           Limpiar filtros
         </button>
       </div>
+
+      {resultado.status === 'ready' && <p className="vu-count">{resultado.total} {resultado.total === 1 ? 'vuelo' : 'vuelos'}</p>}
 
       <div className="at-enter-3">
         {resultado.status === 'loading' && <VuelosTableSkeleton />}
@@ -79,7 +85,11 @@ export default function VuelosAdminPage() {
 
         {resultado.status === 'ready' && (
           resultado.vuelos.length > 0
-            ? <VuelosTable vuelos={resultado.vuelos} onPromocion={(v) => setPromo(adaptarVueloAdmin(v))} />
+            ? <>
+                <VuelosTable vuelos={resultado.vuelos} onPromocion={(v) => setPromo(adaptarVueloAdmin(v))} />
+                <Paginacion pagina={resultado.pagina} total={resultado.total} tamano={resultado.tamano}
+                  onChange={setPagina} label="vuelos" />
+              </>
             : (
               <EmptyState
                 title="No hay vuelos con esos filtros"

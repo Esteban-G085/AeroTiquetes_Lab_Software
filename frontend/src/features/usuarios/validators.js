@@ -1,6 +1,8 @@
 // Reglas de validación del formulario de datos personales (HU4 y HU23 "completar registro").
 // Son espejo de las del backend para dar respuesta inmediata; el backend sigue siendo la autoridad.
-// Si B1 ajusta una regla, se cambia SOLO aquí.
+// Si B1 ajusta una regla, se cambia SOLO aquí. El correo usa el helper compartido con compra.
+
+import { esCorreoValido } from '@/domain/correo'
 
 export const GENEROS = [
   { value: 'femenino', label: 'Femenino' },
@@ -32,7 +34,6 @@ export function todayISO(now = new Date()) {
 }
 
 const NAME_RE = /^[\p{L}][\p{L}\s'’.-]*$/u
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const USER_RE = /^[A-Za-z0-9._]{4,20}$/
 
 export const rules = {
@@ -55,7 +56,7 @@ export const rules = {
   genero: (v) => !text(v) ? 'Selecciona una opción.'
     : !GENEROS.some((g) => g.value === v) ? 'Selecciona una opción válida.' : null,
   correo: (v) => !text(v) ? REQUIRED
-    : !EMAIL_RE.test(text(v)) || text(v).length > 120 ? 'Escribe un correo válido.' : null,
+    : !esCorreoValido(v) || text(v).length > 120 ? 'Escribe un correo válido.' : null,
   usuario: (v) => !text(v) ? REQUIRED
     : !USER_RE.test(text(v)) ? 'De 4 a 20 caracteres: letras, números, punto o guion bajo.' : null,
   // La contraseña no se recorta (los espacios cuentan)

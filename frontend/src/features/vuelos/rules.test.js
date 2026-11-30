@@ -83,6 +83,22 @@ describe('validarVuelo (HU12)', () => {
     expect(validarVuelo({ ...valido, precio: '0' }).precio).toBeTruthy()
     expect(validarVuelo({ ...valido, precio: '100000001' }).precio).toMatch(/máximo/)
   })
+  it('rechaza una salida que ya pasó en hora de Colombia, aunque la fecha sea hoy', () => {
+    const ahora = Date.parse('2027-03-12T14:00:00Z') // 09:00 en Colombia
+    expect(validarVuelo({ ...valido, hora: '08:15' }, { ahora }).fecha).toMatch(/futura/)
+    expect(validarVuelo({ ...valido, hora: '10:00' }, { ahora })).toEqual({})
+  })
+  it('rechaza decimales en horas o tarifas y una primera clase inválida', () => {
+    expect(validarVuelo({ ...valido, horas: '1.5', minutos: '30' }).horas).toMatch(/enteras/)
+    expect(validarVuelo({ ...valido, precio: '250000.5' }).precio).toMatch(/entero/)
+    expect(validarVuelo({ ...valido, precio_primera: '380000.5' }).precio_primera).toMatch(/entero/)
+    expect(validarVuelo({ ...valido, precio_primera: '0' }).precio_primera).toBeTruthy()
+  })
+  it('rechaza rutas no permitidas y el cambio de nacional a internacional al editar', () => {
+    expect(validarVuelo({ ...valido, destino: 'XXX' }).destino).toMatch(/Combinación no permitida/)
+    expect(validarVuelo({ ...valido, destino: 'MAD' }, { vuelo: vuelo({ tipo: 'nacional' }) }).tipo).toMatch(/No se puede cambiar/)
+    expect(validarVuelo({ ...valido, destino: 'MAD' }, { vuelo: vuelo({ tipo: 'internacional' }) })).toEqual({})
+  })
 })
 
 describe('evaluarEdicion (HU20: no sucedido, sin tiquetes vendidos, no realizado)', () => {

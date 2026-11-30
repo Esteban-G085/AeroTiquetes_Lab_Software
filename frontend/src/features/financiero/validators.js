@@ -34,10 +34,14 @@ export function validarLuhn(valor) {
   return total % 10 === 0
 }
 
-/** Monto escrito por la persona ("1.500.000" o "1500000") → entero, o NaN. */
+/**
+ * Monto escrito por la persona ("1.500.000" o "1500000") → entero, o NaN.
+ * Estricto: los puntos/comas solo agrupan miles (3 dígitos); "abc123" y "12.5" NO son montos.
+ */
 export const parseMonto = (v) => {
-  const d = soloDigitos(v)
-  return d ? Number(d) : Number.NaN
+  const valor = text(v)
+  if (!/^(?:\d+|\d{1,3}(?:[.,]\d{3})+)$/.test(valor)) return Number.NaN
+  return Number(valor.replace(/[.,]/g, ''))
 }
 
 /** Recarga (RF02): debe ser > 0. No hay operacion de "establecer saldo". */
@@ -74,10 +78,18 @@ const campos = {
   codigo: (v) => (!text(v) ? REQUIRED : !/^\d{3,4}$/.test(text(v)) ? 'Son 3 o 4 dígitos.' : null),
 }
 
-/** { campo: mensaje } solo de los campos inválidos. */
-export function validarTarjeta(values, ahora = new Date()) {
+/**
+ * { campo: mensaje } solo de los campos inválidos.
+ * En edición, número y código son opcionales (TarjetaEditar del backend): si no se vuelven a
+ * escribir, se conservan los guardados. Si se escriben, se validan igual que al crear.
+ */
+export function validarTarjeta(values, ahora = new Date(), { edicion = false } = {}) {
   const errors = {}
   for (const [campo, regla] of Object.entries(campos)) {
+    // En edición el campo `numero` puede traer solo los últimos 4 (enmascarado): tampoco se exige.
+    const enmascarado = campo === 'numero'
+      && (!text(values[campo]) || /^\d{1,4}$/.test(soloDigitos(values[campo])))
+    if (edicion && (campo === 'codigo' ? !text(values[campo]) : enmascarado)) continue
     const msg = regla(values[campo], ahora)
     if (msg) errors[campo] = msg
   }

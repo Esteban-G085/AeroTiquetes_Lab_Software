@@ -11,6 +11,7 @@
 }
 .vu-filters > .at-field { margin-bottom: 0; }
 .vu-filters__clear { align-self: end; margin-bottom: .1rem; }
+.vu-count { margin: 0 0 1rem; color: var(--at-muted); font-size: var(--at-text-sm); font-weight: 600; }
 
 /* ═══ Tabla de vuelos (la estructura vive en el .at-table del núcleo) ═══ */
 .vu-table__cell { display: block; }

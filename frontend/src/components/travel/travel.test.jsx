@@ -21,6 +21,13 @@ describe('FlightCard', () => {
     expect(screen.getByText('Directo, duración 10 h 15 min.')).toBeInTheDocument()
   })
 
+  it('aclara la zona de cada hora con su sufijo local', () => {
+    render(<FlightCard {...vuelo} />)
+    const card = screen.getByRole('article', { name: 'Vuelo AT-204: Bogotá a Madrid' })
+    expect(card).toHaveTextContent(/22:10\s*(?:COT|GMT[-+]5)/)
+    expect(card).toHaveTextContent(/14:25\s*(?:CET|GMT[-+]1)/)
+  })
+
   it('avisa cuando se llega al día siguiente', () => {
     render(<FlightCard {...vuelo} />)
     expect(screen.getByTitle('Llegada al día siguiente')).toHaveTextContent('+1')

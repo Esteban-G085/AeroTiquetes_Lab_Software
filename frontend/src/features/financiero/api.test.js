@@ -67,6 +67,14 @@ describe('tarjetas', () => {
     expect(cuerpo).not.toHaveProperty('numero')
   })
 
+  it('al editar sin CVV no envía codigo vacío que el backend rechazaría', async () => {
+    http.put.mockResolvedValue({ data: TARJETA_API })
+    await actualizarTarjeta(4, { ...FORM, numero: '', codigo: '' })
+    const [, cuerpo] = http.put.mock.calls[0]
+    expect(cuerpo).not.toHaveProperty('codigo')
+    expect(cuerpo).not.toHaveProperty('numero')
+  })
+
   it('el error de fecha_expiracion se pinta en el campo vencimiento', async () => {
     http.post.mockRejectedValue(new ApiError({ status: 422, code: 'validacion', message: 'x', fields: { fecha_expiracion: 'Vencida' } }))
     await expect(crearTarjeta(FORM)).rejects.toMatchObject({ fields: { vencimiento: 'Vencida' } })

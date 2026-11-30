@@ -27,6 +27,25 @@ export const subtotal = (item) => precioParaClase(item.vuelo, item.clase) * (ite
 export const cartTotal = (items) => items.reduce((sum, it) => sum + subtotal(it), 0)
 export const cartCount = (items) => items.reduce((sum, it) => sum + (it.viajeros?.length ?? 0), 0)
 
+/**
+ * Un vuelo de regreso solo existe dentro de un trayecto completo: si se quita la ida (o se cambia
+ * a "solo ida"), el tramo de vuelta queda huérfano y se elimina; la ida deja de anunciar un regreso.
+ */
+export function limpiarRegresos(items) {
+  const ids = new Set(items.map((i) => String(i.vuelo.id)))
+  const referenciados = new Set(items
+    .map((i) => (i.vuelo_regreso_id == null ? null : String(i.vuelo_regreso_id)))
+    .filter(Boolean))
+  const esVueltaHuerfana = (i) => i.tramo === 'vuelta' && !referenciados.has(String(i.vuelo.id))
+  const referenciaRota = (i) => i.tramo !== 'vuelta' && i.vuelo_regreso_id != null && !ids.has(String(i.vuelo_regreso_id))
+  if (!items.some((i) => esVueltaHuerfana(i) || referenciaRota(i))) return items
+  return items.filter((i) => !esVueltaHuerfana(i)).map((i) => {
+    if (!referenciaRota(i)) return i
+    const { vuelo_regreso_id: _vuelo_regreso_id, ...resto } = i // se elimina la referencia rota
+    return { ...resto, trayecto: 'ida' }
+  })
+}
+
 export function CartProvider({ children }) {
   const { isAuthenticated } = useAuth()
   const [items, setItems] = useState(read)
@@ -41,12 +60,12 @@ export function CartProvider({ children }) {
     setItems((prev) => {
       const ids = new Set(list.map((i) => String(i.vuelo.id)))
       const kept = prev.filter((i) => !ids.has(String(i.vuelo.id)))
-      return [...kept, ...list]
+      return limpiarRegresos([...kept, ...list])
     })
   }, [])
 
   const removeItem = useCallback((vueloId) => {
-    setItems((prev) => prev.filter((i) => String(i.vuelo.id) !== String(vueloId)))
+    setItems((prev) => limpiarRegresos(prev.filter((i) => String(i.vuelo.id) !== String(vueloId))))
   }, [])
 
   const clear = useCallback(() => setItems([]), [])

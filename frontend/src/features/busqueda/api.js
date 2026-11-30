@@ -43,7 +43,12 @@ const sinVaciar = (obj) => {
 export async function buscarVuelos(filtros = {}) {
   const { data } = await http.get('/vuelos', { params: sinVaciar(filtros) })
   const items = Array.isArray(data) ? data : data?.items ?? []
-  return { total: Number(data?.total ?? items.length), items }
+  return {
+    total: Number(data?.total ?? items.length),
+    pagina: Number(data?.pagina ?? filtros.pagina ?? 1),
+    tamano: Number(data?.tamano ?? 50),
+    items,
+  }
 }
 
 /** HU5 — Detalle público de un vuelo (visitante y cliente). */

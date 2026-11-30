@@ -1,4 +1,5 @@
 export { default as Button } from './Button'
+export { default as Paginacion } from './Paginacion'
 export { Input, Select } from './Field'
 export { default as Modal } from './Modal'
 export { default as ConfirmDialog } from './ConfirmDialog'

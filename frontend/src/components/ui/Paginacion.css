@@ -1,0 +1,13 @@
+.at-pag {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.at-pag__info {
+  color: var(--at-muted, #6c757d);
+  font-size: var(--at-text-sm, 0.875rem);
+  font-weight: 600;
+}

@@ -9,7 +9,7 @@ const reply = (data, status = 200) => {
 describe('API de búsqueda (HU5)', () => {
   it('GET /vuelos sin criterios vacíos', async () => {
     reply({ total: 3, items: [{ id: 1 }] })
-    await expect(buscarVuelos({ ...FILTROS_VACIOS, origen: '', clase: '' })).resolves.toEqual({ total: 3, items: [{ id: 1 }] })
+    await expect(buscarVuelos({ ...FILTROS_VACIOS, origen: '', clase: '' })).resolves.toEqual({ total: 3, pagina: 1, tamano: 50, items: [{ id: 1 }] })
     expect(seen.method).toBe('get')
     expect(seen.url).toBe('/vuelos')
     expect(seen.params).toEqual({ orden: 'fecha_asc' })
@@ -25,9 +25,21 @@ describe('API de búsqueda (HU5)', () => {
     })
   })
 
+  it('envía la duración descendente que soporta el backend', async () => {
+    reply({ total: 0, items: [] })
+    await buscarVuelos({ orden: 'duracion_desc' })
+    expect(seen.params).toEqual({ orden: 'duracion_desc' })
+  })
+
   it('acepta un arreglo plano y calcula el total', async () => {
     reply([{ id: 1 }, { id: 2 }])
-    await expect(buscarVuelos()).resolves.toEqual({ total: 2, items: [{ id: 1 }, { id: 2 }] })
+    await expect(buscarVuelos()).resolves.toEqual({ total: 2, pagina: 1, tamano: 50, items: [{ id: 1 }, { id: 2 }] })
+  })
+
+  it('conserva el total y la página del backend al paginar', async () => {
+    reply({ total: 120, pagina: 3, tamano: 50, items: [{ id: 101 }] })
+    await expect(buscarVuelos({ pagina: 3 })).resolves.toEqual({ total: 120, pagina: 3, tamano: 50, items: [{ id: 101 }] })
+    expect(seen.params).toEqual({ pagina: 3 })
   })
 
   it('obtenerVuelo -> GET /vuelos/{id}', async () => {

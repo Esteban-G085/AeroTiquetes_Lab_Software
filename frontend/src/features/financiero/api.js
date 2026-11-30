@@ -9,6 +9,8 @@ import { normalizarVencimiento, soloDigitos } from './validators'
 // `{ saldo }` y `{ id, tipo, titular, fecha_expiracion, ultimos4, numero_enmascarado }` (nunca el número ni el código).
 // Este archivo traduce entre las dos formas.
 
+const text = (v) => String(v ?? '').trim()
+
 const saldoDe = (data) => ({ saldo: data.saldo, moneda: 'COP' })
 
 /** GET /mi-billetera → { saldo, moneda } */
@@ -68,7 +70,8 @@ const toPayload = (v) => {
     ...(numero.length >= 13 ? { numero } : {}),
     titular: v.titular.trim(),
     fecha_expiracion: normalizarVencimiento(v.vencimiento),
-    codigo: v.codigo.trim(),
+    // Al editar sin CVV (no se devuelve), no se envía: el backend conserva el anterior.
+    ...(text(v.codigo) ? { codigo: text(v.codigo) } : {}),
   }
 }
 

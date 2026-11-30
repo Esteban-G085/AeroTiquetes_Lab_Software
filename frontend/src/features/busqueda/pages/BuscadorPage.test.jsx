@@ -43,6 +43,15 @@ describe('BuscadorPage (HU5)', () => {
     expect(screen.getByRole('link', { name: 'Ver detalle' })).toHaveAttribute('href', '/vuelos/7')
   })
 
+  it('muestra el total real del backend y permite ir a otra página', async () => {
+    api.buscarVuelos.mockResolvedValue({ total: 120, pagina: 1, tamano: 50, items: [VUELO] })
+    await abrirResultados()
+    expect(screen.getByText('120 vuelos encontrados')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
+    await waitFor(() => expect(api.buscarVuelos).toHaveBeenCalledWith(expect.objectContaining({ pagina: '2' })))
+  })
+
   it('muestra la tarifa de primera cuando la búsqueda pide clase=primera', async () => {
     api.buscarVuelos.mockResolvedValue({
       total: 1,

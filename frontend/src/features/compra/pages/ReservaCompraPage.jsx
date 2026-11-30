@@ -8,7 +8,7 @@ import { useCart } from '@/context'
 import { useAsyncData } from '@/utils/useAsyncData'
 import { formatPrice } from '@/utils/format'
 import { crearReserva, obtenerMisDatos, obtenerVuelo } from '../api'
-import { CLASES, MAX_TIQUETES_VUELO, VIAJERO_VACIO, cupoRestante, datosViajeroDesdePerfil, normalizarDocumento, precioParaClase, validarViajeros } from '../rules'
+import { CLASES, MAX_TIQUETES_VUELO, VIAJERO_VACIO, claseLabel, cupoRestante, cuposParaClase, datosViajeroDesdePerfil, normalizarDocumento, precioParaClase, validarViajeros } from '../rules'
 import { useRegreso } from '../hooks/useRegreso'
 import ViajeroFields from '../components/ViajeroFields'
 import RegresoSelector from '../components/RegresoSelector'
@@ -25,9 +25,13 @@ function Formulario({ vuelo }) {
   const cart = useCart()
   const formRef = useRef(null)
   const existing = cart.getItem(vuelo.id)
+  // Al editar, recuperamos el regreso del propio carrito (los vuelos se guardan completos allí).
+  const regresoGuardado = existing?.vuelo_regreso_id
+    ? cart.getItem(existing.vuelo_regreso_id)?.vuelo ?? null
+    : null
 
-  const [trayecto, setTrayecto] = useState('ida')
-  const [regreso, setRegreso] = useState(null)
+  const [trayecto, setTrayecto] = useState(regresoGuardado ? 'ida_vuelta' : 'ida')
+  const [regreso, setRegreso] = useState(regresoGuardado)
   const [regresoError, setRegresoError] = useState('')
   const [clase, setClase] = useState(existing?.clase ?? 'economica')
   const [viajeros, setViajeros] = useState(existing?.viajeros ?? [{ ...VIAJERO_VACIO }])
@@ -41,8 +45,15 @@ function Formulario({ vuelo }) {
 
   const reg = useRegreso(trayecto === 'ida_vuelta', vuelo.id)
   const tiquetesCliente = Math.max(vuelo.tiquetes_cliente ?? 0, regreso?.tiquetes_cliente ?? 0)
-  const maximo = Math.max(cupoRestante(tiquetesCliente), 0)
-  const sinCupos = vuelo.cupos_disponibles === 0
+  // Cupos por clase (D4): en ida y vuelta ambos tramos deben tener sitio en la clase elegida.
+  const cuposIda = cuposParaClase(vuelo, clase)
+  const cuposVuelta = trayecto === 'ida_vuelta' && regreso ? cuposParaClase(regreso, clase) : undefined
+  const libres = [cuposIda, cuposVuelta].filter((n) => n !== undefined)
+  const disponibles = libres.length ? Math.min(...libres) : Infinity
+  const sinCupos = cuposIda === 0 || cuposVuelta === 0 || vuelo.cupos_disponibles === 0
+  const maximo = Math.max(Math.min(cupoRestante(tiquetesCliente), disponibles), 0)
+  const sinCuposEn = (c) => cuposParaClase(vuelo, c) === 0
+    || (trayecto === 'ida_vuelta' && regreso && cuposParaClase(regreso, c) === 0)
 
   // El perfil se consulta una sola vez. Permite completar CUALQUIER viajero cuyo documento
   // coincida con el de la cuenta, sin depender de que pulse "Usar mis datos".
@@ -109,7 +120,7 @@ function Formulario({ vuelo }) {
   }
 
   function validar() {
-    const res = validarViajeros(viajeros, { salidaIso: vuelo.salida, tiquetesCliente })
+    const res = validarViajeros(viajeros, { salidaIso: vuelo.salida, tiquetesCliente, cuposDisponibles: disponibles })
     setErrors(res.porViajero)
     setGeneral(res.general)
     let ok = res.ok
@@ -141,6 +152,8 @@ function Formulario({ vuelo }) {
     try {
       const lista = items()
       const r = await crearReserva(lista)
+      // Se quitan ambos tramos en una sola operación: si se quitara primero la ida, el helper
+      // limpiaría la vuelta huérfana antes de que le tocara a ella (y viceversa).
       lista.forEach((i) => cart.removeItem(i.vuelo.id)) // no puede haber compra y reserva activas del mismo vuelo
       setResultado({ reservas: r.reservas ?? [] })
     } catch (err) {
@@ -166,10 +179,10 @@ function Formulario({ vuelo }) {
           e.preventDefault()
           agregarAlCarrito()
         }}>
-          <FlightCard {...toFlightProps(vuelo)} />
+          <FlightCard {...toFlightProps(vuelo, { clase })} />
 
           {existing && <Notice tone="info">Este vuelo ya está en tu carrito. Al guardar, se actualizará con lo que completes aquí.</Notice>}
-          {sinCupos && <Notice tone="warning">Este vuelo no tiene cupos disponibles por ahora.</Notice>}
+          {sinCupos && <Notice tone="warning">No hay cupos disponibles en {claseLabel(clase)} para el trayecto elegido. Prueba con otra clase.</Notice>}
           {!sinCupos && maximo === 0 && <Notice tone="warning">Ya tienes {MAX_TIQUETES_VUELO} tiquetes en este vuelo, que es el máximo por cliente.</Notice>}
           {autocompletado && <Notice tone="info">{autocompletado}</Notice>}
           {general.length > 0 && (
@@ -194,7 +207,7 @@ function Formulario({ vuelo }) {
               <div className="mt-3">
                 <p className="co-section__hint">Los dos tramos comparten código de reserva y se pagan en una sola operación; la silla de cada tiquete se asigna al azar.</p>
                 <RegresoSelector status={reg.status === 'idle' ? 'loading' : reg.status} vuelos={reg.vuelos} error={reg.error}
-                  clase={clase} value={regreso?.id} onChange={(v) => { setRegreso(v); setRegresoError('') }} />
+                  onRetry={reg.retry} clase={clase} value={regreso?.id} onChange={(v) => { setRegreso(v); setRegresoError('') }} />
                 {regresoError && <div role="alert" tabIndex={-1} className="at-field__error mt-2">{regresoError}</div>}
               </div>
             )}
@@ -205,9 +218,9 @@ function Formulario({ vuelo }) {
             <div className="co-classes" role="radiogroup" aria-labelledby="co-clase">
               {CLASES.map((c) => (
                 <label key={c.value} className={`co-class${clase === c.value ? ' is-checked' : ''}`}>
-                  <input type="radio" name="clase" value={c.value} checked={clase === c.value} disabled={bloqueado} onChange={() => setClase(c.value)} />
+                  <input type="radio" name="clase" value={c.value} checked={clase === c.value} disabled={sinCuposEn(c.value)} onChange={() => setClase(c.value)} />
                   <span className="co-class__name">{c.label}</span>
-                  <span className="co-class__hint">{c.value === 'primera' ? 'Cabina delantera' : 'Cabina principal'}</span>
+                  <span className="co-class__hint">{sinCuposEn(c.value) ? 'Sin cupos disponibles' : c.value === 'primera' ? 'Cabina delantera' : 'Cabina principal'}</span>
                   <span className="co-class__price">{formatPrice(precioParaClase(vuelo, c.value), vuelo.moneda)} por persona</span>
                 </label>
               ))}

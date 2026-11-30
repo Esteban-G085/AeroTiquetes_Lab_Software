@@ -1,6 +1,7 @@
 // Reglas de negocio de compra y reserva (SRS 3.2.2) que el front aplica para responder de inmediato.
 // Son espejo de las del backend (B1): el backend sigue siendo la autoridad. Si una regla cambia, se cambia SOLO aquí.
 
+import { esCorreoValido } from '@/domain/correo'
 import { precioEfectivo } from '@/utils/precio'
 
 export const MAX_TIQUETES_VUELO = 5          // RF05: por vuelo y por cliente (compra o reserva), no acumulado
@@ -25,6 +26,12 @@ export const normalizarDocumento = (d) => String(d ?? '').replace(/[\s.-]/g, '')
  * primera en primera clase y aplica el descuento; los totales del front deben usar esta función, no `vuelo.precio`.
  */
 export const precioParaClase = (vuelo, clase) => precioEfectivo(vuelo, clase)
+
+/** Cupos libres de una clase (D4). `undefined` si el vuelo resumido no los informa. */
+export function cuposParaClase(vuelo, clase) {
+  const valor = clase === 'primera' ? vuelo?.cupos_primera : vuelo?.cupos_economica
+  return valor == null ? undefined : Math.max(Number(valor) || 0, 0)
+}
 
 export const GENEROS = [
   { value: 'femenino', label: 'Femenino' },
@@ -64,7 +71,6 @@ export const datosViajeroDesdePerfil = (perfil, viajero = {}) => {
 const REQUIRED = 'Este campo es obligatorio.'
 const text = (v) => String(v ?? '').trim()
 const NAME_RE = /^[\p{L}][\p{L}\s'’.-]*$/u
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
 /** Fecha local de hoy como YYYY-MM-DD (para el atributo `max` de <input type="date">). */
 export function todayISO(now = new Date()) {
@@ -100,7 +106,7 @@ const campos = {
     : v < '1900-01-01' ? 'Fecha no válida.' : null,
   genero: (v) => !text(v) ? 'Selecciona una opción.' : !GENEROS.some((g) => g.value === v) ? 'Selecciona una opción válida.' : null,
   telefono: phone,
-  correo: (v) => !text(v) ? REQUIRED : !EMAIL_RE.test(text(v)) || text(v).length > 120 ? 'Escribe un correo válido.' : null,
+  correo: (v) => !text(v) ? REQUIRED : !esCorreoValido(v) || text(v).length > 120 ? 'Escribe un correo válido.' : null,
   contacto_nombre: (v) => !text(v) ? REQUIRED : !NAME_RE.test(text(v)) || text(v).length > 80 ? 'Usa solo letras (máximo 80).' : null,
   contacto_telefono: phone,
 }
@@ -124,25 +130,34 @@ export const cupoRestante = (tiquetesCliente = 0) => Math.max(MAX_TIQUETES_VUELO
  *  Reglas: campos obligatorios (RF06) · sin documentos repetidos en el vuelo (RF09) ·
  *  al menos un mayor de 18 años en la fecha del vuelo, o el menor viajaría solo (RF18) · máximo 5 por vuelo (RF05).
  */
-export function validarViajeros(viajeros, { salidaIso, tiquetesCliente = 0, hoy = todayISO() } = {}) {
+export function validarViajeros(viajeros, { salidaIso, tiquetesCliente = 0, cuposDisponibles = Infinity, hoy = todayISO() } = {}) {
   const porViajero = viajeros.map((v) => validarViajero(v, { hoy }))
   const general = []
 
   // Documentos repetidos: se marca cada repetición después de la primera
   const vistos = new Map()
   viajeros.forEach((v, i) => {
-    const doc = text(v.documento).toUpperCase()
+    // Igual que el backend (HU35): '1.034.567-890' y '1034567890' son el mismo documento.
+    const doc = normalizarDocumento(v.documento)
     if (!doc) return
     if (vistos.has(doc)) {
       if (!porViajero[i].documento) porViajero[i].documento = 'Este documento ya está en la lista de viajeros de este vuelo.'
     } else vistos.set(doc, i)
   })
 
-  const cupo = cupoRestante(tiquetesCliente)
+  const porCliente = cupoRestante(tiquetesCliente)
+  const libres = Number.isFinite(cuposDisponibles) ? Math.max(0, cuposDisponibles) : Infinity
+  const cupo = Math.min(porCliente, libres)
   if (viajeros.length > cupo) {
-    general.push(cupo === 0
-      ? `Ya tienes ${MAX_TIQUETES_VUELO} tiquetes en este vuelo, que es el máximo por cliente.`
-      : `En este vuelo puedes agregar como máximo ${cupo} ${cupo === 1 ? 'tiquete más' : 'tiquetes más'} (el límite es ${MAX_TIQUETES_VUELO} por cliente).`)
+    if (cupo === 0) {
+      general.push(libres === 0
+        ? 'No hay cupos disponibles en la clase elegida para este vuelo.'
+        : `Ya tienes ${MAX_TIQUETES_VUELO} tiquetes en este vuelo, que es el máximo por cliente.`)
+    } else if (libres < porCliente) {
+      general.push(`Solo quedan ${libres} ${libres === 1 ? 'cupo' : 'cupos'} en la clase elegida; ajusta el número de viajeros.`)
+    } else {
+      general.push(`En este vuelo puedes agregar como máximo ${cupo} ${cupo === 1 ? 'tiquete más' : 'tiquetes más'} (el límite es ${MAX_TIQUETES_VUELO} por cliente).`)
+    }
   }
 
   // Un menor no puede ser el único viajero: debe ir con alguien mayor de edad en el mismo vuelo
@@ -170,12 +185,16 @@ export const reservaVigente = (expiraIso, ahora = Date.now()) => msRestantesRese
 
 // ---- Estados del historial ----
 export const ESTADOS_COMPRA = {
+  // Los del contrato de B1 también se aceptan: el adaptador puede conservarlos tal cual.
+  pagada: { tone: 'success', label: 'Pagada', grupo: 'activas' },
+  parcialmente_cancelada: { tone: 'warning', label: 'Parcialmente cancelada', grupo: 'activas' },
   confirmada: { tone: 'success', label: 'Confirmada', grupo: 'activas' },
   realizada: { tone: 'neutral', label: 'Realizada', grupo: 'realizadas' },
   cancelada: { tone: 'danger', label: 'Cancelada', grupo: 'canceladas' },
 }
 export const ESTADOS_RESERVA = {
   activa: { tone: 'success', label: 'Activa', grupo: 'activas' },
+  comprada: { tone: 'success', label: 'Pagada', grupo: 'activas' },
   cancelada: { tone: 'danger', label: 'Cancelada', grupo: 'canceladas' },
   vencida: { tone: 'warning', label: 'Vencida', grupo: 'canceladas' },
 }

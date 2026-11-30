@@ -1,6 +1,6 @@
 import { act, screen } from '@testing-library/react'
 import { renderWithProviders, seedSession, VUELO_EJEMPLO } from '@/test/helpers'
-import { useCart } from './CartContext'
+import { limpiarRegresos, useCart } from './CartContext'
 
 const viajero = (doc) => ({ documento: doc, nombres: 'Ana', apellidos: 'Gómez' })
 const item = (id, n, precio = 100000) => ({ vuelo: { ...VUELO_EJEMPLO, id, precio }, clase: 'economica', tramo: 'ida', viajeros: Array.from({ length: n }, (_, i) => viajero(`D${id}${i}`)) })
@@ -45,6 +45,43 @@ describe('CartContext (carrito del cliente)', () => {
     unmount()
     renderWithProviders(<Probe />)
     expect(cart.count).toBe(2)
+  })
+})
+
+describe('regresos huérfanos', () => {
+  const ida = (regreso = 2) => ({
+    ...item(1, 1), tramo: 'ida', trayecto: regreso ? 'ida_vuelta' : 'ida',
+    ...(regreso ? { vuelo_regreso_id: regreso } : {}),
+  })
+  const vuelta = () => ({ ...item(2, 1), tramo: 'vuelta' })
+
+  it('quitar la ida también quita la vuelta', () => {
+    renderWithProviders(<Probe />)
+    act(() => cart.upsertItems([ida(), vuelta()]))
+    act(() => cart.removeItem(1))
+    expect(cart.items).toEqual([])
+  })
+
+  it('quitar la vuelta deja la ida como trayecto sencillo', () => {
+    renderWithProviders(<Probe />)
+    act(() => cart.upsertItems([ida(), vuelta()]))
+    act(() => cart.removeItem(2))
+    expect(cart.items).toHaveLength(1)
+    expect(cart.items[0]).not.toHaveProperty('vuelo_regreso_id')
+    expect(cart.items[0].trayecto).toBe('ida')
+  })
+
+  it('cambiar a solo ida limpia la referencia y el tramo sobrante', () => {
+    renderWithProviders(<Probe />)
+    act(() => cart.upsertItems([ida(), vuelta()]))
+    act(() => cart.upsertItems([ida(null)]))
+    expect(cart.items.map((i) => i.vuelo.id)).toEqual([1])
+    expect(cart.items[0]).not.toHaveProperty('vuelo_regreso_id')
+  })
+
+  it('una vuelta sin ida que la referencie se descarta al cargar', () => {
+    expect(limpiarRegresos([item(3, 1)])).toEqual([item(3, 1)]) // ida sencilla: intacta
+    expect(limpiarRegresos([{ ...item(2, 1), tramo: 'vuelta' }])).toEqual([])
   })
 })
 

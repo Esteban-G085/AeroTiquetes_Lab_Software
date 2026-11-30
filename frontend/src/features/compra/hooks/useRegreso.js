@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { listarVuelosRegreso } from '../api'
 
 /**
@@ -7,7 +7,7 @@ import { listarVuelosRegreso } from '../api'
  */
 export function useRegreso(enabled, vueloId) {
   const [state, setState] = useState({ status: 'idle', vuelos: [], error: null })
-  const started = useRef(false)
+  const [intento, setIntento] = useState(0)
   const alive = useRef(true)
 
   useEffect(() => {
@@ -16,13 +16,13 @@ export function useRegreso(enabled, vueloId) {
   }, [])
 
   useEffect(() => {
-    if (!enabled || started.current) return
-    started.current = true
+    if (!enabled) return
     setState({ status: 'loading', vuelos: [], error: null })
     listarVuelosRegreso(vueloId)
       .then((vuelos) => { if (alive.current) setState({ status: 'ready', vuelos, error: null }) })
       .catch((e) => { if (alive.current) setState({ status: 'error', vuelos: [], error: e.message }) })
-  }, [enabled, vueloId])
+  }, [enabled, vueloId, intento])
 
-  return state
+  const retry = useCallback(() => setIntento((n) => n + 1), [])
+  return { ...state, retry }
 }

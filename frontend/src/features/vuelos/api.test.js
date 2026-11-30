@@ -9,7 +9,7 @@ const reply = (data, status = 200) => {
 describe('API de administración de vuelos (HU18, HU19)', () => {
   it('listarVuelos -> GET /admin/vuelos con los filtros usados', async () => {
     reply({ total: 1, items: [{ id: 1 }] })
-    await expect(listarVuelos({ estado: 'cancelado', origen: '', destino: '' })).resolves.toEqual({ total: 1, items: [{ id: 1 }] })
+    await expect(listarVuelos({ estado: 'cancelado', origen: '', destino: '' })).resolves.toEqual({ total: 1, pagina: 1, tamano: 50, items: [{ id: 1 }] })
     expect(seen.method).toBe('get')
     expect(seen.url).toBe('/admin/vuelos')
     expect(seen.params).toEqual({ estado: 'cancelado' })
@@ -69,10 +69,11 @@ describe('API de administración de vuelos (HU18, HU19)', () => {
     expect(seen.url).toBe('/admin/vuelos/9/promocion')
   })
 
-  it('listarVuelosRealizados -> GET /admin/vuelos/realizados', async () => {
-    reply({ total: 2, items: [{ id: 9 }, { id: 10 }] })
-    await expect(listarVuelosRealizados()).resolves.toEqual({ total: 2, items: [{ id: 9 }, { id: 10 }] })
+  it('listarVuelosRealizados -> GET /admin/vuelos/realizados con la página pedida', async () => {
+    reply({ total: 2, pagina: 2, tamano: 50, items: [{ id: 9 }, { id: 10 }] })
+    await expect(listarVuelosRealizados({ pagina: 2 })).resolves.toEqual({ total: 2, pagina: 2, tamano: 50, items: [{ id: 9 }, { id: 10 }] })
     expect(seen.method).toBe('get')
     expect(seen.url).toBe('/admin/vuelos/realizados')
+    expect(seen.params).toEqual({ pagina: 2 })
   })
 })

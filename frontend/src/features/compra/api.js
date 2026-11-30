@@ -39,6 +39,9 @@ export function adaptarVuelo(v, extra = {}) {
     promocion: v.promocion ?? null,
     moneda: 'COP',
     cupos_disponibles: cupos,
+    // D4/D13: las tarjetas y el formulario necesitan los cupos DE CADA CLASE, no solo la suma.
+    ...(v.cupos_economica != null ? { cupos_economica: v.cupos_economica } : {}),
+    ...(v.cupos_primera != null ? { cupos_primera: v.cupos_primera } : {}),
     tiquetes_cliente: v.tiquetes_cliente ?? 0,
     ...extra,
   }
@@ -164,9 +167,14 @@ export function agruparOperacion(op) {
     })
     let estado
     if (esCompra) {
-      estado = !activos.length ? 'cancelada' : ['sucedido', 'realizado'].includes(vuelo.estado) ? 'realizada' : 'confirmada'
+      // El backend distingue `pagada` de `parcialmente_cancelada`; no lo derivamos de los tiquetes
+      // porque un tramo cancelado no equivale a cancelar toda la compra.
+      estado = !activos.length || op.estado === 'cancelada' ? 'cancelada'
+        : op.estado === 'parcialmente_cancelada' ? 'parcialmente_cancelada'
+          : ['sucedido', 'realizado'].includes(vuelo.estado) ? 'realizada'
+            : 'confirmada'
     } else {
-      estado = op.estado === 'comprada' ? 'cancelada' : op.estado
+      estado = op.estado // activa, comprada, cancelada, vencida (contrato de OperacionOut)
     }
     const total = mostrados.reduce((suma, t) => suma + t.precio, 0)
     return {
@@ -184,6 +192,12 @@ export function agruparOperacion(op) {
         codigo_reserva: t.codigo_reserva,
         silla: t.numero_silla ?? undefined,
         viajero: t.viajero,
+        // El historial necesita el precio REAL de cada tiquete (no el del primero del grupo),
+        // el check-in, la decisión del vuelo cancelado y el pasabordo (D2, D7, D10).
+        precio: t.precio,
+        checkin_en: t.checkin_en ?? null,
+        decision_cancelacion: t.decision_cancelacion ?? null,
+        pasabordo: t.pasabordo ?? null,
       })),
     }
   })
@@ -220,14 +234,19 @@ export async function crearCompra(items) {
 }
 
 const TAMANO_PAGINA = 50
-const MAX_PAGINAS = 20
 
 async function todasLasOperaciones(tipo) {
   const items = []
-  for (let pagina = 1; pagina <= MAX_PAGINAS; pagina += 1) {
+  let pagina = 1
+  let total = Infinity
+  while (items.length < total) {
     const { data } = await http.get('/mi-historial', { params: { tipo, pagina, tamano: TAMANO_PAGINA } })
-    items.push(...(data?.items ?? []))
-    if (!data?.items?.length || items.length >= (data?.total ?? 0)) break
+    const actuales = data?.items ?? []
+    if (!actuales.length) break // el backend ya no tiene más páginas
+    items.push(...actuales)
+    const informado = Number(data?.total)
+    total = Number.isFinite(informado) ? informado : items.length
+    pagina += 1
   }
   return items
 }
@@ -250,9 +269,11 @@ export async function cancelarReserva(id) {
   return data
 }
 
-/** POST /reservas/{id}/comprar → { compra, saldo }. Convierte la reserva en compra (mismos tiquetes y códigos). */
+/** POST /reservas/{id}/comprar → { compras, saldo }. Convierte la reserva en compra (mismos tiquetes y códigos). */
 export async function pagarReserva(id) {
   const { data } = await http.post(`/reservas/${idOperacion(id)}/comprar`)
   const { saldo } = await obtenerSaldo()
-  return { compra: agruparOperacion(data)[0], saldo }
+  // Un trayecto de ida y vuelta produce dos grupos (id y vuelta): mostrar solo el primero
+  // escondería la mitad del viaje en la confirmación.
+  return { compras: agruparOperacion(data), saldo }
 }
