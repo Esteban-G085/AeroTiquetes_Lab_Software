@@ -1,29 +1,61 @@
 import { http } from '@/services/http'
 
-// Cliente de API de Mensajería (B2-20; HU32, HU33). Contrato: docs/CONTRATO_SPRINT3.md §6
-// MensajeOut: { id, asunto, contenido, creado_en, autor?: { nombre }, respuesta: { contenido, creada_en, administrador } | null }
+// Cliente de API de Mensajería (HU32, HU33). Contrato: docs/CONTRATO_SPRINT3.md §6.
+// Resumen: { id, motivo, asunto, estado, cerrado_en, autor, ultima_entrada, total_entradas, sin_respuesta_admin, respuesta }
+// Hilo:    { id, motivo, asunto, estado, cerrado_en, autor, cerrado_por, entradas: [{ id, lado, contenido, creado_en, administrador }] }
 
 const asList = (data) => (Array.isArray(data) ? data : data?.items ?? [])
 
-/** POST /mensajes { asunto, contenido } (cliente) → MensajeOut. Queda visible para todos los administradores. */
-export async function publicarMensaje({ asunto, contenido }) {
-  const { data } = await http.post('/mensajes', { asunto: asunto.trim(), contenido: contenido.trim() })
+// Los selects de «Todos» mandan ''. Los enums del backend no aceptan la cadena vacía: se omite.
+const params = (filtros) => Object.fromEntries(
+  Object.entries(filtros).filter(([, valor]) => valor !== '' && valor !== null && valor !== undefined),
+)
+
+/** POST /mensajes { motivo, asunto, contenido } (cliente) → resumen del chat creado. */
+export async function publicarMensaje({ motivo, asunto, contenido }) {
+  const { data } = await http.post('/mensajes', {
+    motivo, asunto: asunto.trim(), contenido: contenido.trim(),
+  })
   return data
 }
 
-/** GET /mensajes/mios (cliente) → MensajeOut[]: solo los propios, con su respuesta si la hay. */
-export async function listarMisMensajes() {
-  const { data } = await http.get('/mensajes/mios')
+/** GET /mensajes/mios?motivo=&estado= (cliente) → resúmenes de sus chats. */
+export async function listarMisMensajes(filtros = {}) {
+  const { data } = await http.get('/mensajes/mios', { params: params(filtros) })
   return asList(data)
 }
 
-/** GET /admin/mensajes (administrador) → MensajeOut[]: lista de mensajes a los que se puede responder. */
-export async function listarMensajesAdmin() {
-  const { data } = await http.get('/admin/mensajes')
+/** GET /mensajes/{id} (cliente dueño o administrador) → hilo completo con todas las entradas. */
+export async function obtenerConversacion(id) {
+  const { data } = await http.get(`/mensajes/${encodeURIComponent(id)}`)
+  return data
+}
+
+/** POST /mensajes/{id}/entradas { contenido } (cliente) → hilo actualizado; 409 si está cerrado. */
+export async function agregarEntradaCliente(id, contenido) {
+  const { data } = await http.post(`/mensajes/${encodeURIComponent(id)}/entradas`, { contenido: contenido.trim() })
+  return data
+}
+
+/** GET /admin/mensajes?motivo=&estado=&sin_responder= → bandeja filtrable. */
+export async function listarMensajesAdmin(filtros = {}) {
+  const { data } = await http.get('/admin/mensajes', { params: params(filtros) })
   return asList(data)
 }
 
-/** POST /admin/mensajes/{id}/respuesta { contenido } (administrador) → MensajeOut. Registra `id_administrador` (trazabilidad). */
+/** POST /admin/mensajes/{id}/entradas { contenido } (admin) → hilo actualizado. */
+export async function agregarEntradaAdmin(id, contenido) {
+  const { data } = await http.post(`/admin/mensajes/${encodeURIComponent(id)}/entradas`, { contenido: contenido.trim() })
+  return data
+}
+
+/** POST /admin/mensajes/{id}/cerrar (admin) → hilo en solo lectura, sin reabrir. */
+export async function cerrarChat(id) {
+  const { data } = await http.post(`/admin/mensajes/${encodeURIComponent(id)}/cerrar`)
+  return data
+}
+
+/** Alias heredado, mantenido para integraciones antiguas. */
 export async function responderMensaje(id, contenido) {
   const { data } = await http.post(`/admin/mensajes/${encodeURIComponent(id)}/respuesta`, { contenido: contenido.trim() })
   return data
