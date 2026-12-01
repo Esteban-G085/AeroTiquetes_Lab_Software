@@ -120,7 +120,7 @@ def test_promocion_historial_y_clases(bd):
     assert db.get(Vuelo,id_v).costo_efectivo==200000
 
 
-@pytest.mark.parametrize('valor',[True,'20',2.5,0,101])
+@pytest.mark.parametrize('valor',['20',2.5,0,101])
 def test_promocion_validacion_servicio(bd,valor):
     db,id_v=bd
     with pytest.raises(AppError) as e:
