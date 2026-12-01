@@ -4,7 +4,7 @@ import { useToast } from '@/components/feedback'
 import { BackLink, PageHeader } from '@/components/layout'
 import { Button, Card, Input, Notice } from '@/components/ui'
 import { crearNoticia } from '../api'
-import { validarNoticia } from '../rules'
+import { validarNoticia, CONTENIDO_MAX } from '../rules'
 import '../noticias.css'
 
 /** HU11 (admin) — Crear una noticia manualmente (solo administrador). */
@@ -120,7 +120,7 @@ export default function CrearNoticiaPage() {
               required
               aria-invalid={!!errores.contenido || undefined}
               aria-describedby={errores.contenido ? 'error-contenido' : undefined}
-              maxLength={1000}
+              maxLength={CONTENIDO_MAX}
             />
             {errores.contenido && (
               <p id="error-contenido" className="at-field__error" role="alert">

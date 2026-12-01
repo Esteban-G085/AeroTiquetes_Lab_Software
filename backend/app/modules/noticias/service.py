@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, exists, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload
 
 from app.core import email as email_module  # se llama como atributo: la suite de pruebas reemplaza `_enviar`
 from app.core.config import get_settings
@@ -60,6 +60,8 @@ def publicar_noticia(db: Session, vuelo: Vuelo, publicada_en: datetime | None = 
     noticia = Noticia(
         id_vuelo=vuelo.id,
         tipo="vuelo",
+        creado_por=vuelo.id_administrador,
+        actualizado_en=publicada,
         titulo=titulo,
         contenido=contenido,
         publicada_en=publicada,
@@ -79,10 +81,13 @@ def crear_noticia_manual(
     contenido: str | None = None,
     imagen_url: str | None = None,
     vigente_hasta: datetime | None = None,
+    id_administrador: int | None = None,
 ) -> Noticia:
     """Crea una noticia manualmente (administrador). No hace commit: lo hace quien llama."""
     publicada = datetime.now(timezone.utc)
+    validar_noticia(db, id_vuelo, vigente_hasta, publicada)
     noticia = Noticia(
+        creado_por=id_administrador, actualizado_en=publicada,
         id_vuelo=id_vuelo,
         tipo=tipo,
         titulo=titulo,
@@ -173,7 +178,7 @@ def listar_vigentes(db: Session, ahora: datetime | None = None) -> list[Noticia]
     return list(db.scalars(consulta).unique())
 
 
-def eliminar_noticia(db: Session, id_noticia: int) -> bool:
+def eliminar_noticia(db: Session, id_noticia: int, id_administrador: int | None = None) -> bool:
     """Borrado logico de una noticia (solo administrador, ver router).
 
     Devuelve True si la noticia existia (incluso si ya estaba eliminada) y False
@@ -181,12 +186,17 @@ def eliminar_noticia(db: Session, id_noticia: int) -> bool:
     La fila se conserva: asi `publicar_noticias_faltantes` no regenera la
     noticia automatica del vuelo al reiniciar o en el ciclo de 60 s.
     """
-    noticia = db.get(Noticia, id_noticia)
+    noticia = _bloquear_noticia(db, id_noticia)
     if noticia is None:
+        db.rollback()
         return False
     if noticia.eliminada_en is None:
         noticia.eliminada_en = datetime.now(timezone.utc)
+        noticia.actualizado_en = noticia.eliminada_en
+        noticia.actualizado_por = id_administrador
         db.commit()
+    else:
+        db.rollback()
     return True
 
 
@@ -361,3 +371,73 @@ publicar_faltantes = publicar_noticias_faltantes
 # Se enganchan al programar un vuelo (ver `vuelos.service.ALPROGRAMAR_VUELO` y `TRAS_PROGRAMAR_VUELO`).
 vuelos_service.ALPROGRAMAR_VUELO.append(publicar_noticia)
 vuelos_service.TRAS_PROGRAMAR_VUELO.append(notificar_suscriptores)
+
+
+def validar_noticia(db, id_vuelo, vigencia, publicada):
+    if id_vuelo is not None and db.get(Vuelo, id_vuelo) is None:
+        raise AppError("El vuelo no existe.", status_code=404, code="vuelo_no_encontrado")
+    if vigencia is not None and vigencia.utcoffset() is None:
+        raise AppError("Vigencia inválida; requiere zona horaria.", status_code=422, code="validacion",
+                       fields={"vigente_hasta": "Se requiere zona horaria."})
+
+
+def _bloquear_noticia(db: Session, id_noticia: int) -> Noticia | None:
+    # Evita FOR UPDATE sobre el OUTER JOIN de la relación vuelo.
+    return db.scalar(select(Noticia).options(lazyload("*")).where(Noticia.id == id_noticia)
+                     .with_for_update(of=Noticia).execution_options(populate_existing=True))
+
+def gestion_schema(n, ahora=None):
+    ahora = ahora or datetime.now(timezone.utc)
+    efectiva = min(n.vigente_hasta, n.publicada_en + timedelta(days=DIAS_PUBLICADA))
+    vuelo_valido = n.id_vuelo is None or (n.vuelo is not None and n.vuelo.estado == EstadoVuelo.PROGRAMADO
+                                         and n.vuelo.salida_utc > ahora)
+    if n.vuelo is not None:
+        efectiva = min(efectiva, n.vuelo.salida_utc)
+    vigente = (n.publicada_en >= ahora - timedelta(days=DIAS_PUBLICADA)
+               and n.vigente_hasta > ahora and vuelo_valido)
+    estado = "eliminada" if n.eliminada_en is not None else "vigente" if vigente else "vencida"
+    return dict(noticia_a_schema(n, n.vuelo), eliminada_en=n.eliminada_en, creado_por=n.creado_por,
+                actualizado_en=n.actualizado_en, actualizado_por=n.actualizado_por,
+                estado=estado, vigente_hasta_efectiva=efectiva)
+
+def listar_admin(db, pagina, tamano, estado, q):
+    ahora = datetime.now(timezone.utc)
+    base = select(Noticia).outerjoin(Vuelo, Vuelo.id == Noticia.id_vuelo)
+    if estado == "vigente": base = base.where(*_visibles(ahora))
+    elif estado == "eliminada": base = base.where(Noticia.eliminada_en.is_not(None))
+    elif estado == "vencida": base = base.where(Noticia.eliminada_en.is_(None), ~and_(*_visibles(ahora)))
+    q = q.strip() if q else None
+    if q:
+        base = base.where(or_(Noticia.titulo.icontains(q, autoescape=True), Noticia.contenido.icontains(q, autoescape=True)))
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    filas = db.scalars(base.order_by(Noticia.publicada_en.desc(), Noticia.id.desc()).offset((pagina-1)*tamano).limit(tamano)).unique()
+    return dict(total=total, pagina=pagina, tamano=tamano, items=[gestion_schema(n, ahora) for n in filas])
+
+def editar_noticia(db, id_noticia, datos, admin):
+    try:
+        n = _bloquear_noticia(db, id_noticia)
+        if n is None or n.eliminada_en is not None:
+            raise AppError("La noticia no existe.", status_code=404, code="noticia_no_encontrada")
+        cambios = datos.model_dump(exclude_unset=True)
+        for campo in ("tipo", "vigente_hasta"):
+            if campo in cambios and cambios[campo] is None:
+                raise AppError("Campo obligatorio.", status_code=422, code="validacion", fields={campo: "No puede ser nulo."})
+        validar_noticia(db, cambios.get("id_vuelo", n.id_vuelo), cambios.get("vigente_hasta", n.vigente_hasta), n.publicada_en)
+        if "vigente_hasta" in cambios and cambios["vigente_hasta"] != n.vigente_hasta:
+            if not n.publicada_en <= cambios["vigente_hasta"] <= n.publicada_en + timedelta(days=DIAS_PUBLICADA):
+                raise AppError("Vigencia fuera del período de publicación.", status_code=422, code="validacion",
+                               fields={"vigente_hasta": "Debe estar entre la publicación y ocho días después."})
+        # Si se cambia el vínculo, el generador heredado puede publicar la noticia del vuelo anterior
+        # cuando corresponda. No se altera esa regla ni se inventan marcadores de persistencia.
+        if cambios:
+            for k, v in cambios.items():
+                setattr(n, k, v)
+            n.actualizado_en = datetime.now(timezone.utc)
+            n.actualizado_por = admin
+        db.commit()
+        db.refresh(n)
+        return gestion_schema(n)
+    except Exception:
+        db.rollback()
+        raise
+

@@ -163,7 +163,7 @@ class Vuelo(Base):
     def porcentaje_promocion(self, ahora: datetime | None = None) -> int:
         """Descuento vigente (0 si no hay): una promocion activa vale hasta la salida del vuelo."""
         ahora = ahora or datetime.now(timezone.utc)
-        if self.salida_utc is None or self.salida_utc <= ahora:
+        if self.estado != EstadoVuelo.PROGRAMADO or self.salida_utc is None or self.salida_utc <= ahora:
             return 0
         return next((p.porcentaje for p in self.promociones if p.activa), 0)
 

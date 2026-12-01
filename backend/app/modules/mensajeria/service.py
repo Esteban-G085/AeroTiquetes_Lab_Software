@@ -6,8 +6,8 @@ el cliente y el administrador pueden escribir varias veces hasta que el administ
 from datetime import datetime, timezone
 
 from fastapi import status
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import select, func, or_, and_, case
+from sqlalchemy.orm import Session, aliased
 
 from app.core.errors import AppError
 from app.modules.mensajeria.schemas import (
@@ -78,12 +78,36 @@ def _salida_entradas(
     return salida
 
 
+def _resumen_entradas(db: Session, ids: list[int]):
+    e = MensajeEntrada
+    orden = (e.creado_en, e.id)
+    ventana = select(
+        e,
+        func.count(e.id).over(partition_by=e.id_mensaje).label("total"),
+        func.row_number().over(partition_by=e.id_mensaje,
+                               order_by=(e.creado_en.desc(), e.id.desc())).label("ultima"),
+        func.row_number().over(partition_by=e.id_mensaje,
+                               order_by=(case((e.lado == LadoEntrada.ADMINISTRADOR, 0), else_=1),
+                                         *orden)).label("primera_admin"),
+    ).where(e.id_mensaje.in_(ids)).subquery()
+    entrada = aliased(e, ventana)
+    filas = db.execute(select(entrada, ventana.c.total).where(
+        or_(ventana.c.ultima == 1,
+            and_(ventana.c.primera_admin == 1, entrada.lado == LadoEntrada.ADMINISTRADOR))
+    ).order_by(entrada.creado_en, entrada.id))
+    por_mensaje, totales = {}, {}
+    for fila, total in filas:
+        por_mensaje.setdefault(fila.id_mensaje, []).append(fila)
+        totales[fila.id_mensaje] = total
+    return por_mensaje, totales
+
+
 def _armar(db: Session, mensajes: list[Mensaje]) -> list[MensajeOut]:
     """Vista heredada de cada hilo: conserva `respuesta` y añade datos del chat."""
     if not mensajes:
         return []
     ids = [m.id for m in mensajes]
-    por_mensaje = _entradas_de(db, ids)
+    por_mensaje, totales = _resumen_entradas(db, ids)
     ids_personas = {m.id_cliente for m in mensajes}
     for filas in por_mensaje.values():
         ids_personas.update(e.id_administrador for e in filas if e.id_administrador)
@@ -122,7 +146,7 @@ def _armar(db: Session, mensajes: list[Mensaje]) -> list[MensajeOut]:
                 id=m.id, motivo=m.motivo, asunto=m.asunto, contenido=m.contenido, creado_en=m.creado_en,
                 autor=Persona(nombre=_nombre(usuarios.get(m.id_cliente)) or "Cliente"),
                 respuesta=primera_admin, estado=m.estado, cerrado_en=m.cerrado_en,
-                ultima_entrada=outs[-1] if outs else None, total_entradas=len(outs),
+                ultima_entrada=outs[-1] if outs else None, total_entradas=totales.get(m.id, 0),
                 sin_respuesta_admin=primera_admin is None,
             )
         )
@@ -156,21 +180,45 @@ def mis_mensajes(
     return _armar(db, list(db.scalars(consulta)))
 
 
-def todos_los_mensajes(
-    db: Session, sin_responder: bool = False, motivo: MotivoChat | None = None, estado: EstadoChat | None = None
-) -> list[MensajeOut]:
+def _sin_respuesta_admin():
+    return and_(
+        ~select(MensajeEntrada.id).where(MensajeEntrada.id_mensaje == Mensaje.id,
+                                         MensajeEntrada.lado == LadoEntrada.ADMINISTRADOR).exists(),
+        ~select(Respuesta.id).where(Respuesta.id_mensaje == Mensaje.id).exists(),
+    )
+
+
+def _consulta_bandeja(sin_responder=False, motivo=None, estado=None, q=None):
     consulta = _filtrar(select(Mensaje), motivo, estado)
     if sin_responder:
-        # Un chat ya respondido tiene una entrada de administrador o, en el contrato heredado,
-        # una fila en `respuesta`. Cualquiera de las dos lo saca de «Sin responder».
-        consulta = consulta.where(
-            ~select(MensajeEntrada.id)
-            .where(MensajeEntrada.id_mensaje == Mensaje.id, MensajeEntrada.lado == LadoEntrada.ADMINISTRADOR)
-            .exists(),
-            ~select(Respuesta.id).where(Respuesta.id_mensaje == Mensaje.id).exists(),
-        )
-    consulta = consulta.order_by(Mensaje.creado_en.desc(), Mensaje.id.desc())
-    return _armar(db, list(db.scalars(consulta)))
+        consulta = consulta.where(_sin_respuesta_admin())
+    q = q.strip() if q else None
+    if q:
+        consulta = consulta.where(or_(Mensaje.asunto.icontains(q, autoescape=True),
+                                      Mensaje.contenido.icontains(q, autoescape=True)))
+    return consulta
+
+
+def todos_los_mensajes(db, sin_responder=False, motivo=None, estado=None, q=None, pagina=None, tamano=None):
+    consulta = _consulta_bandeja(sin_responder,motivo,estado,q)
+    orden = consulta.order_by(Mensaje.creado_en.desc(),Mensaje.id.desc())
+    if pagina is None and tamano is None:
+        return _armar(db,list(db.scalars(orden)))
+    pagina,tamano = pagina or 1,tamano or 50
+    total = db.scalar(select(func.count()).select_from(consulta.subquery())) or 0
+    return dict(total=total,pagina=pagina,tamano=tamano,items=_armar(db,list(db.scalars(orden.offset((pagina-1)*tamano).limit(tamano)))))
+
+
+def estadisticas(db: Session):
+    # Una única instantánea SQL, incluyendo respuestas del contrato antiguo.
+    total, abiertos, cerrados, sin = db.execute(select(
+        func.count(Mensaje.id),
+        func.count(case((Mensaje.estado == EstadoChat.ABIERTO, 1))),
+        func.count(case((Mensaje.estado == EstadoChat.CERRADO, 1))),
+        func.count(case((_sin_respuesta_admin(), 1))),
+    ).select_from(Mensaje)).one()
+    return dict(total=total, abiertos=abiertos, cerrados=cerrados,
+                sin_responder=sin, respondidos=total-sin)
 
 
 def conversacion(db: Session, id_mensaje: int, id_cliente: int | None = None) -> ConversacionOut:

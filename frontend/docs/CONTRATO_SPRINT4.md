@@ -1,6 +1,6 @@
-# Contrato Frontend (F1/F2) ⇄ Backend (B1/B2) — Sprint 4 · parte de B1
+# Contrato Frontend (F1/F2) ⇄ Backend (B1/B2) — Sprint 4
 
-**Qué cubre:** `GET /recomendaciones` (HU43) y `POST /chatbot/mensajes` (HU44, HU45, HU46). Se suma a `CONTRATO_SPRINT3.md`; lo que no se menciona aquí no cambió.
+**Qué cubre:** `GET /recomendaciones` (HU43) y `POST /chatbot/mensajes` (HU44, HU45, HU46) de B1; además noticias (HU39), promociones (HU40) y bandeja de mensajes (HU41, HU42) de B2. Se suma a `CONTRATO_SPRINT3.md`; lo que no se menciona aquí no cambió.
 **Quién puede usarlos:** solo el rol `cliente`. Sin sesión → **401** (`no_autenticado`); administrador o root → **403** (`permiso_denegado`). El front muestra ambos servicios solo a clientes con sesión.
 Convenciones de siempre: JWT en `Authorization: Bearer`; `snake_case`; fechas ISO 8601 en UTC; errores `{ "error": { "code", "message", "fields" } }`.
 
@@ -76,6 +76,67 @@ Motor **determinista** (reglas en español; sin modelos de lenguaje ni servicios
 ## 3. Ajustes a lo ya existente
 * `Noticia` (modelo y migración `025_iteracion4`): columnas de auditoría `creado_por`, `actualizado_en`, `actualizado_por` (las llena B2 en HU39). **No cambia ninguna respuesta de la API** de B1.
 * Índices nuevos (rendimiento, sin cambio de contrato): `vuelo(estado, salida_utc, id_origen, id_destino)`, `busqueda(id_cliente, creada_en)`, `compra(id_cliente, pagada_en)`, `mensaje(estado, creado_en)`, `noticia(publicada_en, eliminada_en)`, `promocion(id_vuelo, activa)`.
+
+## 4. Noticias administrativas — HU39 (B2)
+
+Endpoints solo para rol `administrador` (root y cliente → 403; sin sesión → 401):
+
+**`GET /admin/noticias?pagina=1&tamano=50&estado=todos&q=`** → `{total, pagina, tamano, items}`
+* `tamano`: 1–100. Búsqueda `q` literal (sin distinción de mayúsculas) sobre título y contenido, máx. 200 caracteres, espacios externos ignorados.
+* `estado`: `todos` | `vigente` | `vencida` | `eliminada`.
+
+**`POST /admin/noticias`** (201) — cuerpo: `{ id_vuelo?, tipo, titulo?, contenido?, imagen_url?, vigente_hasta? }`.
+* `tipo` máx. 20; `titulo` máx. 200; `contenido` máx. 10000; `imagen_url` máx. 500; `vigente_hasta` ISO 8601 con zona horaria.
+* Campos textuales no pueden ser vacíos ni solo espacios. `null` elimina valor en opcionales.
+
+**`PUT /admin/noticias/{id}`** (200) — conserva campos omitidos; `tipo` y `vigente_hasta` no pueden ser nulos al editar. La vigencia debe quedar entre `publicada_en` y 8 días después. Noticia eliminada no editable (404).
+
+**`DELETE /admin/noticias/{id}`** (204) — borrado lógico e idempotente; 404 si no existe.
+
+Respuesta administrativa añade: `creado_por`, `actualizado_en`, `actualizado_por`, `eliminada_en`, `estado` (vigente/vencida/eliminada) y `vigente_hasta_efectiva`. Usar `estado` para mostrar vigencia en F2.
+
+POST programa aviso a suscriptores en segundo plano; PUT y DELETE no lo programan.
+
+## 5. Promociones administrativas — HU40 (B2)
+
+**`GET /admin/vuelos/{id}/promociones`** — historial descendente por fecha e id; lista de objetos `{id, id_vuelo, porcentaje, activa, creada_en, id_administrador, vigente, vigente_hasta}`.
+
+**`POST /admin/vuelos/{id}/promocion { "porcentaje": 20 }`** (201) — entero estricto 1–100. Reemplaza la activa anterior (la pasa a inactiva, no la borra).
+
+**`PUT /admin/vuelos/{id}/promocion/{promocion_id} { "porcentaje": 30 }`** (200) — crea una nueva fila y desactiva la anterior. Vuelo no programado o pasado: 409 `promocion_no_aplicable`; promoción ajena, inexistente o inactiva al editar: 404 `promocion_no_encontrada`.
+
+**`DELETE /admin/vuelos/{id}/promocion/{promocion_id}`** (204, idempotente) y **`DELETE /admin/vuelos/{id}/promocion`** (204, desactiva la activa; 404 si no hay). No elimina filas ni altera precios de tiquetes vendidos.
+
+Solo POST programa correo a suscriptores. PUT y DELETE no envían correo.
+
+`activa` refleja el registro; usar `vigente` para el estado comercial actual (activa y vuelo programado con salida futura).
+
+## 6. Bandeja de mensajes — HU41/HU42 (B2)
+
+**`GET /admin/mensajes`** — sin `pagina` ni `tamano` devuelve la lista heredada (Sprint 3). Con cualquiera de ambos devuelve `{total, pagina, tamano, items}` (defaults 1/50, tamaño 1–100).
+* En modo paginado, `sin_responder=true` por defecto; enviar `sin_responder=false` explícitamente para ver todos.
+* Filtros combinables: `motivo`, `estado`, `sin_responder`, `q` (asunto y contenido, máx. 200 caracteres, literal, sin espacios externos).
+* Enum de motivos sin cambios (8 valores: consulta, soporte_tecnico, queja, sugerencia, facturacion, cancelacion, equipaje, otro).
+
+**`GET /admin/mensajes/estadisticas`** → `{total, abiertos, cerrados, sin_responder, respondidos}` (estadísticas globales, no filtradas por página).
+
+Endpoints heredados Sprint 3 conservados: `GET /mensajes/{id}`, `POST /mensajes/{id}/entradas`, `POST /admin/mensajes/{id}/entradas`, `POST /admin/mensajes/{id}/cerrar`, `POST /admin/mensajes/{id}/respuesta`.
+
+F2 es responsable de cerrar el hilo al cambiar filtros, de enviar el parámetro explícito y de representar la paginación.
+
+## 7. Permisos y errores
+
+Todos los endpoints `/admin/*` requieren rol `administrador`; root y cliente reciben 403 (sin sesión: 401). Los hilos de otro cliente devuelven 404. Formato de error estándar: `{ "error": { "code", "message", "fields" } }`.
+
+## 8. Pruebas Vitest del panel Sprint 4 (F2)
+
+Cada módulo tiene su `api.js` y `rules.js` como única fuente de verdad del contrato:
+
+| Módulo | Pruebas mínimas |
+|--------|-----------------|
+| `features/noticias` | `listarNoticiasAdmin` con paginación y filtros; `validarEdicionNoticia` con vigencia entre publicación y +8 días; `editarNoticia` PUT |
+| `features/vuelos` | `listarPromociones`, `editarPromocion` (nueva fila), `eliminarPromocion`; validación de porcentaje 1–100 |
+| `features/mensajeria` | `listarMensajesAdmin` paginado; `obtenerEstadisticasBandeja`; cambio de filtro cierra hilo abierto; `sin_responder=false` para ver todos |
 
 ## 4. Diferencias con el plan (para que el front no se sorprenda)
 * **Visitante → 401, no 403**: sin sesión el backend responde 401 (comportamiento de toda la API); 403 es para administrador/root.

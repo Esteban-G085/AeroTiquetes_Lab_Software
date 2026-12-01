@@ -15,7 +15,7 @@ describe('formulario de noticias (HU11)', () => {
 
   it('respeta las longitudes de NoticiaCrear', () => {
     expect(validarNoticia({ titulo: 'a'.repeat(201), contenido: 'texto' }).errores.titulo).toMatch(/200/)
-    expect(validarNoticia({ titulo: 'Título', contenido: 'a'.repeat(1001) }).errores.contenido).toMatch(/1000/)
+    expect(validarNoticia({ titulo: 'Título', contenido: 'a'.repeat(10001) }).errores.contenido).toMatch(/10000/)
   })
 
   it('envía el cuerpo canónico con la vigencia en ISO (o null)', () => {

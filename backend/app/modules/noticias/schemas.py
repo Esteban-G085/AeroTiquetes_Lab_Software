@@ -1,9 +1,9 @@
 """Contratos de Noticias y suscripciones (Sprint 2, B2-15)."""
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from app.modules.vuelos.schemas import VueloOut
+from typing import Literal
 
 
 class CiudadNoticia(BaseModel):
@@ -43,9 +43,25 @@ class NoticiaCrear(BaseModel):
     id_vuelo: int | None = Field(None, description="Vuelo al que esta vinculada la noticia (opcional).")
     tipo: str = Field("vuelo", max_length=20, description="Tipo de noticia.")
     titulo: str | None = Field(None, max_length=200, description="Titulo de la noticia.")
-    contenido: str | None = Field(None, description="Contenido/cuerpo de la noticia.")
+    contenido: str | None = Field(None, max_length=10000, description="Contenido/cuerpo de la noticia.")
     imagen_url: str | None = Field(None, max_length=500, description="URL de la imagen alusiva.")
     vigente_hasta: datetime | None = Field(None, description="Fecha hasta la que esta vigente (si se omite, 8 dias desde ahora).")
+
+    @field_validator("tipo", "titulo", "contenido", "imagen_url", mode="before")
+    @classmethod
+    def limpiar_texto(cls, valor):
+        if isinstance(valor, str):
+            valor = valor.strip()
+            if not valor:
+                raise ValueError("No puede estar vacío; use null para un campo opcional.")
+        return valor
+
+    @field_validator("vigente_hasta")
+    @classmethod
+    def validar_zona(cls, valor):
+        if valor is not None and valor.utcoffset() is None:
+            raise ValueError("Se requiere zona horaria.")
+        return valor
 
 
 class SuscripcionOut(BaseModel):
@@ -59,3 +75,21 @@ class CancelarPorToken(BaseModel):
 
 class SuscripcionCrear(BaseModel):
     correo: EmailStr
+
+
+class NoticiaEditar(NoticiaCrear):
+    model_config = ConfigDict(extra="forbid")
+
+class NoticiaGestionOut(NoticiaOut):
+    estado: Literal["vigente", "vencida", "eliminada"]
+    vigente_hasta_efectiva: datetime
+    eliminada_en: datetime | None = None
+    creado_por: int | None = None
+    actualizado_en: datetime | None = None
+    actualizado_por: int | None = None
+
+class PaginaNoticiasGestion(BaseModel):
+    total: int
+    pagina: int
+    tamano: int
+    items: list[NoticiaGestionOut]

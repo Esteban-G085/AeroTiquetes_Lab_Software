@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Query, status
 from app.core.deps import DbSession, require_roles
 from app.modules.mensajeria import service
 from app.modules.mensajeria.schemas import (
-    ConversacionOut,
+    ConversacionOut, PaginaMensajes, BandejaStats,
     EntradaIn,
     EstadoChat,
     MensajeIn,
@@ -59,13 +59,20 @@ def escribir_cliente(id_mensaje: int, datos: EntradaIn, db: DbSession, cliente=_
     return service.agregar_entrada_cliente(db, id_mensaje, cliente.id, datos.contenido)
 
 
-@router.get("/admin/mensajes", response_model=list[MensajeOut])
+@router.get("/admin/mensajes", response_model=list[MensajeOut] | PaginaMensajes)
 def listar_mensajes(
-    db: DbSession, admin=_admin, sin_responder: bool = Query(False),
+    db: DbSession, admin=_admin, sin_responder: bool | None = Query(None),
+    q: str | None = Query(None,max_length=200), pagina: int | None = Query(None,ge=1), tamano: int | None = Query(None,ge=1,le=100),
     motivo: MotivoChat | None = None, estado: EstadoChat | None = None,
 ):
-    """Bandeja de chats de clientes con filtros por motivo, estado y sin respuesta de administrador."""
-    return service.todos_los_mensajes(db, sin_responder, motivo, estado)
+    """Sin paginación: lista heredada. Con pagina/tamano: objeto paginado, sin responder por defecto.
+
+    Para mostrar todos los mensajes en la vista paginada, enviar sin_responder=false explícitamente.
+    Las estadísticas son globales; la búsqueda incluye asunto y contenido inicial.
+    """
+    paginado = pagina is not None or tamano is not None
+    filtro = sin_responder if sin_responder is not None else paginado
+    return service.todos_los_mensajes(db, filtro, motivo, estado, q, pagina, tamano)
 
 
 @router.post("/admin/mensajes/{id_mensaje}/entradas", response_model=ConversacionOut, status_code=status.HTTP_201_CREATED)
@@ -84,3 +91,8 @@ def cerrar_chat(id_mensaje: int, db: DbSession, admin=_admin):
 def responder_mensaje(id_mensaje: int, datos: RespuestaIn, db: DbSession, admin=_admin):
     """Alias heredado: una sola respuesta por mensaje (5-1000 caracteres)."""
     return service.responder(db, id_mensaje, admin.id, datos.contenido)
+
+
+@router.get("/admin/mensajes/estadisticas",response_model=BandejaStats)
+def estadisticas(db:DbSession,admin=_admin):
+    return service.estadisticas(db)

@@ -127,3 +127,17 @@ class FiltrosChat(str, Enum):
     ABIERTOS = "abierto"
     CERRADOS = "cerrado"
     TODOS = "todos"
+
+
+class PaginaMensajes(BaseModel):
+    total: int
+    pagina: int
+    tamano: int
+    items: list[MensajeOut]
+
+class BandejaStats(BaseModel):
+    total: int
+    abiertos: int
+    cerrados: int
+    sin_responder: int
+    respondidos: int

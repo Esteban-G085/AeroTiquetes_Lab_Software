@@ -65,6 +65,23 @@ export async function crearNoticia(payload) {
   return data
 }
 
+/** HU39 (admin) — Listar noticias con paginación y filtros (solo administrador). */
+export async function listarNoticiasAdmin({ pagina, tamano, estado, q } = {}) {
+  const params = {}
+  if (pagina != null) params.pagina = pagina
+  if (tamano != null) params.tamano = tamano
+  if (estado) params.estado = estado
+  if (q) params.q = q
+  const { data } = await http.get('/admin/noticias', { params })
+  return data
+}
+
+/** HU39 (admin) — Editar una noticia (PUT). */
+export async function editarNoticia(id, payload) {
+  const { data } = await http.put(`/admin/noticias/${encodeURIComponent(id)}`, payload)
+  return data
+}
+
 /** HU11 (admin) — Eliminar una noticia (borrado lógico; solo administrador). */
 export async function eliminarNoticia(id) {
   await http.delete(`/admin/noticias/${encodeURIComponent(id)}`)

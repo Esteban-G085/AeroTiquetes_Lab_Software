@@ -18,7 +18,7 @@ from app.modules.vuelos.schemas import (
     ListaCiudades,
     PaginaVuelos,
     PromocionIn,
-    PromocionOut,
+    PromocionEditar, PromocionHistorialOut,
     UsoCiudad,
     VueloCancelar,
     VueloCrear,
@@ -184,14 +184,17 @@ def cancelar_vuelo(id: int, db: DbSession, datos: VueloCancelar = Body(default=V
 
 @router.post(
     "/admin/vuelos/{id}/promocion",
-    response_model=PromocionOut,
+    response_model=PromocionHistorialOut,
     status_code=status.HTTP_201_CREATED,
     tags=["Administracion de vuelos"],
 )
-def aplicar_promocion(id: int, datos: PromocionIn, db: DbSession, administrador=Depends(require_roles("administrador"))):
+def aplicar_promocion(id: int, datos: PromocionIn, db: DbSession, background_tasks: BackgroundTasks, administrador=Depends(require_roles("administrador"))):
     """Aplica una promocion (HU25): descuento entero de 1 a 100 sobre la tarifa vigente de un vuelo programado.
     Reemplaza la promocion activa anterior (queda inactiva). Vale hasta la salida; no cambia `costo` ni los tiquetes ya vendidos."""
-    return service.aplicar_promocion(db, id, datos.porcentaje, administrador.id)
+    from app.modules.noticias.promociones_email import notificar_promocion
+    nueva = service.aplicar_promocion(db, id, datos.porcentaje, administrador.id)
+    background_tasks.add_task(notificar_promocion, nueva.id)
+    return service.promocion_historial_schema(nueva, service._vuelo_o_404(db, id))
 
 
 @router.delete(
@@ -233,3 +236,17 @@ def programar_vuelo(
         background_tasks.add_task(gancho, vuelo.id)
     return respuesta
 
+
+
+@router.get("/admin/vuelos/{id}/promociones", response_model=list[PromocionHistorialOut], dependencies=[_SOLO_ADMIN])
+def historial_promociones(id:int, db:DbSession):
+    return service.historial_promociones(db,id)
+
+@router.put("/admin/vuelos/{id}/promocion/{promocion_id}", response_model=PromocionHistorialOut)
+def editar_promocion(id:int,promocion_id:int,datos:PromocionEditar,db:DbSession,admin=Depends(require_roles("administrador"))):
+    nueva = service.aplicar_promocion(db, id, datos.porcentaje, admin.id, promocion_id=promocion_id)
+    return service.promocion_historial_schema(nueva, service._vuelo_o_404(db, id))
+
+@router.delete("/admin/vuelos/{id}/promocion/{promocion_id}",status_code=204,dependencies=[_SOLO_ADMIN])
+def eliminar_promocion(id:int,promocion_id:int,db:DbSession):
+    service.eliminar_promocion(db,id,promocion_id)

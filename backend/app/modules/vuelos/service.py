@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import BigInteger, cast, func, select, update as sa_update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload
 
 from app.modules.vuelos.models import (
     Asiento,
@@ -385,7 +385,7 @@ def cancelar_vuelo(
 
     vuelo = _vuelo_o_404(db, id_vuelo)
     sincronizar_estados(db)
-    vuelo = db.execute(select(Vuelo).where(Vuelo.id == id_vuelo)).scalar_one()  # recargar desde BD
+    vuelo = _bloquear_vuelo(db, id_vuelo)  # recargar y serializar con cambios de promoción
     if vuelo.estado != EstadoVuelo.PROGRAMADO:
         if vuelo.estado == EstadoVuelo.CANCELADO:
             raise _error("El vuelo ya esta cancelado.", 409, "transicion_invalida")
@@ -701,16 +701,29 @@ def liberar_asientos(db: Session, ids_asientos: list[int]) -> int:
 # ---------------------------------------------------------------------------
 # Promociones (Sprint 3, B2-17; HU25)
 # ---------------------------------------------------------------------------
-def aplicar_promocion(db: Session, id_vuelo: int, porcentaje: int, id_administrador: int) -> Promocion:
+def _bloquear_vuelo(db: Session, id_vuelo: int) -> Vuelo:
+    vuelo = db.scalar(select(Vuelo).options(lazyload("*")).where(Vuelo.id == id_vuelo)
+                      .with_for_update(of=Vuelo).execution_options(populate_existing=True))
+    if vuelo is None:
+        raise _error("El vuelo no existe.", 404, "vuelo_no_encontrado")
+    return vuelo
+
+
+def aplicar_promocion(db: Session, id_vuelo: int, porcentaje: int, id_administrador: int, *, promocion_id: int | None = None) -> Promocion:
     """Aplica un descuento a un vuelo programado que no ha salido. La promocion activa anterior (si habia) pasa a
     inactiva sin borrarse: solo hay una activa por vuelo (D6). No modifica `vuelo.costo` ni tiquetes ya vendidos."""
-    vuelo = _vuelo_o_404(db, id_vuelo)
-    ahora = datetime.now(timezone.utc)
-    if vuelo.estado != EstadoVuelo.PROGRAMADO or vuelo.salida_utc <= ahora:
-        raise _error(
-            "Solo se puede aplicar una promocion a un vuelo programado que aun no ha salido.", 409, "promocion_no_aplicable"
-        )
+    if type(porcentaje) is not int or not 1 <= porcentaje <= 100:
+        raise _error("Porcentaje inválido.", 422, "validacion", {"porcentaje": "Entero de 1 a 100."})
     try:
+        vuelo = _bloquear_vuelo(db, id_vuelo)
+        ahora = datetime.now(timezone.utc)
+        if vuelo.estado != EstadoVuelo.PROGRAMADO or vuelo.salida_utc <= ahora:
+            raise _error("Solo se puede aplicar una promocion a un vuelo programado que aun no ha salido.", 409, "promocion_no_aplicable")
+        if promocion_id is not None:
+            res = db.execute(sa_update(Promocion).where(Promocion.id == promocion_id, Promocion.id_vuelo == id_vuelo, Promocion.activa.is_(True)).values(activa=False))
+            if not res.rowcount:
+                db.rollback()
+                raise _error("Promocion activa no encontrada.", 404, "promocion_no_encontrada")
         db.execute(sa_update(Promocion).where(Promocion.id_vuelo == id_vuelo, Promocion.activa.is_(True)).values(activa=False))
         nueva = Promocion(id_vuelo=id_vuelo, id_administrador=id_administrador, porcentaje=porcentaje, activa=True)
         db.add(nueva)
@@ -718,15 +731,49 @@ def aplicar_promocion(db: Session, id_vuelo: int, porcentaje: int, id_administra
     except IntegrityError:  # dos administradores aplicaron a la vez: gana uno solo
         db.rollback()
         raise _error("Otra promocion se aplico al mismo tiempo. Intenta de nuevo.", 409, "conflicto_concurrencia")
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(nueva)
     return nueva
 
 
 def quitar_promocion(db: Session, id_vuelo: int) -> None:
     """Desactiva (no borra) la promocion activa del vuelo. 404 si no tenia ninguna."""
-    _vuelo_o_404(db, id_vuelo)
-    res = db.execute(sa_update(Promocion).where(Promocion.id_vuelo == id_vuelo, Promocion.activa.is_(True)).values(activa=False))
-    if (res.rowcount or 0) == 0:
+    try:
+        _bloquear_vuelo(db, id_vuelo)
+        res = db.execute(sa_update(Promocion).where(Promocion.id_vuelo == id_vuelo, Promocion.activa.is_(True)).values(activa=False))
+        if not res.rowcount:
+            raise _error("El vuelo no tiene una promocion activa.", 404, "promocion_no_encontrada")
+        db.commit()
+    except Exception:
         db.rollback()
-        raise _error("El vuelo no tiene una promocion activa.", 404, "promocion_no_encontrada")
-    db.commit()
+        raise
+
+
+def promocion_historial_schema(p: Promocion, vuelo: Vuelo, ahora=None):
+    ahora = ahora or datetime.now(timezone.utc)
+    vigente = p.activa and vuelo.estado == EstadoVuelo.PROGRAMADO and vuelo.salida_utc > ahora
+    return dict(id=p.id, id_vuelo=p.id_vuelo, porcentaje=p.porcentaje, activa=p.activa,
+                creada_en=p.creada_en, id_administrador=p.id_administrador,
+                vigente=vigente, vigente_hasta=vuelo.salida_utc)
+
+
+def historial_promociones(db, id_vuelo):
+    vuelo = _vuelo_o_404(db, id_vuelo)
+    ahora = datetime.now(timezone.utc)
+    filas = db.scalars(select(Promocion).where(Promocion.id_vuelo == id_vuelo)
+                       .order_by(Promocion.creada_en.desc(), Promocion.id.desc()))
+    return [promocion_historial_schema(p, vuelo, ahora) for p in filas]
+
+def eliminar_promocion(db,id_vuelo,promocion_id):
+    try:
+        _bloquear_vuelo(db, id_vuelo)
+        res = db.execute(sa_update(Promocion).where(Promocion.id == promocion_id,
+                         Promocion.id_vuelo == id_vuelo).values(activa=False))
+        if not res.rowcount:
+            raise _error("Promocion no encontrada.", 404, "promocion_no_encontrada")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise

@@ -37,10 +37,24 @@ export async function agregarEntradaCliente(id, contenido) {
   return data
 }
 
-/** GET /admin/mensajes?motivo=&estado=&sin_responder= → bandeja filtrable. */
+/** GET /admin/mensajes?pagina=&tamano=&motivo=&estado=&sin_responder=&q= → bandeja paginada (HU41, Sprint 4). */
 export async function listarMensajesAdmin(filtros = {}) {
   const { data } = await http.get('/admin/mensajes', { params: params(filtros) })
-  return asList(data)
+  if (data && data.items !== undefined) {
+    return {
+      total: Number(data.total ?? 0),
+      pagina: Number(data.pagina ?? filtros.pagina ?? 1),
+      tamano: Number(data.tamano ?? filtros.tamano ?? 50),
+      items: data.items,
+    }
+  }
+  return { total: data.length, pagina: 1, tamano: data.length, items: data }
+}
+
+/** GET /admin/mensajes/estadisticas → {total, abiertos, cerrados, sin_responder, respondidos} (HU41, Sprint 4). */
+export async function obtenerEstadisticasBandeja() {
+  const { data } = await http.get('/admin/mensajes/estadisticas')
+  return data
 }
 
 /** POST /admin/mensajes/{id}/entradas { contenido } (admin) → hilo actualizado. */

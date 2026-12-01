@@ -100,6 +100,23 @@ export async function desactivarPromocion(id) {
   await http.delete(`/admin/vuelos/${encodeURIComponent(id)}/promocion`)
 }
 
+/** GET /admin/vuelos/{id}/promociones → historial descendente (HU40, Sprint 4). */
+export async function listarPromociones(id) {
+  const { data } = await http.get(`/admin/vuelos/${encodeURIComponent(id)}/promociones`)
+  return Array.isArray(data) ? data : []
+}
+
+/** PUT /admin/vuelos/{id}/promocion/{promocion_id} { porcentaje } → nueva fila, desactiva la anterior (HU40, Sprint 4). */
+export async function editarPromocion(id, promocionId, porcentaje) {
+  const { data } = await http.put(`/admin/vuelos/${encodeURIComponent(id)}/promocion/${encodeURIComponent(promocionId)}`, { porcentaje: Number(porcentaje) })
+  return data
+}
+
+/** DELETE /admin/vuelos/{id}/promocion/{promocion_id} — desactiva una promoción específica (204, idempotente). */
+export async function eliminarPromocion(id, promocionId) {
+  await http.delete(`/admin/vuelos/${encodeURIComponent(id)}/promocion/${encodeURIComponent(promocionId)}`)
+}
+
 /** GET /admin/vuelos/realizados → vuelos con estado `sucedido` o `realizado` (B2-14). */
 export async function listarVuelosRealizados(filtros = {}) {
   const { data } = await http.get('/admin/vuelos/realizados', { params: sinVaciar(filtros) })

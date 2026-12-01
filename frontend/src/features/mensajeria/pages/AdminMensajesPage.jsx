@@ -1,29 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ConfirmDialog, Select, Skeleton } from '@/components/ui'
+import { ConfirmDialog, Paginacion, Select, Skeleton } from '@/components/ui'
 import { EmptyState, ErrorState, useToast } from '@/components/feedback'
 import { PageHeader } from '@/components/layout'
 import { useAsyncData } from '@/utils/useAsyncData'
 import {
-  agregarEntradaAdmin, cerrarChat, listarMensajesAdmin, obtenerConversacion,
+  agregarEntradaAdmin, cerrarChat, listarMensajesAdmin, obtenerEstadisticasBandeja, obtenerConversacion,
 } from '../api'
 import { ESTADOS, MOTIVOS } from '../rules'
 import ChatThread from '../components/ChatThread'
 import MensajeCard from '../components/MensajeCard'
 import '../mensajeria.css'
 
-const FILTROS_VACIOS = { motivo: '', estado: '' }
+const FILTROS_VACIOS = { motivo: '', estado: '', q: '' }
+const TAMANO_PAGINA = 50
 const opciones = (lista) => lista.map(({ value, label }) => ({ value, label }))
 
-/** HU33 (lado administrador) — Bandeja con filtros por motivo/estado, hilo de conversación y cierre. */
+/** HU41/HU42 (admin) — Bandeja paginada con filtros, estadísticas, hilo de conversación y cierre. */
 export default function AdminMensajesPage() {
   const toast = useToast()
   const [filtros, setFiltros] = useState(FILTROS_VACIOS)
   // «Sin responder» es la vista de entrada: muestra los chats que aún no tienen respuesta de soporte.
   const [pendientes, setPendientes] = useState(true)
-  const clave = JSON.stringify({ ...filtros, pendientes })
-  const { status, data, error, reload, refresh } = useAsyncData(() => listarMensajesAdmin({
-    ...filtros, ...(pendientes ? { sin_responder: true } : {}),
-  }))
+  const [pagina, setPagina] = useState(1)
+  const clave = JSON.stringify({ ...filtros, pendientes, pagina })
+  const { status, data, error, reload, refresh } = useAsyncData(() => {
+    const filtrosLimpios = { ...filtros, pagina, tamano: TAMANO_PAGINA }
+    if (!filtrosLimpios.q) delete filtrosLimpios.q
+    if (pendientes) filtrosLimpios.sin_responder = true
+    return listarMensajesAdmin(filtrosLimpios)
+  })
+  const [stats, setStats] = useState(null)
   const [hiloId, setHiloId] = useState(null)
   const [hilo, setHilo] = useState(null)
   const [hiloError, setHiloError] = useState('')
@@ -38,6 +44,18 @@ export default function AdminMensajesPage() {
     if (primeraCarga.current) { primeraCarga.current = false; return }
     reload()
   }, [clave, reload])
+
+  const cargarEstadisticas = useCallback(async () => {
+    try {
+      setStats(await obtenerEstadisticasBandeja())
+    } catch {
+      setStats(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    cargarEstadisticas()
+  }, [cargarEstadisticas, clave])
 
   const cargarHilo = useCallback(async (id) => {
     setCargandoHilo(true)
@@ -81,6 +99,7 @@ export default function AdminMensajesPage() {
     setHiloId(null)
     setHilo(null)
     setHiloError('')
+    setPagina(1)
     actualizar()
   }
 
@@ -108,7 +127,7 @@ export default function AdminMensajesPage() {
   return (
     <div className="me-page">
       <PageHeader eyebrow="Administración" title="Mensajes de clientes"
-        subtitle="Filtra por motivo o estado, conversa con el cliente y cierra el chat cuando esté resuelto." />
+        subtitle="Filtra por motivo, estado o búsqueda, conversa con el cliente y cierra el chat cuando esté resuelto." />
 
       <div className="me-filters" role="group" aria-label="Filtrar mensajes">
         <Select label="Filtrar por motivo" name="motivo" options={opciones(MOTIVOS)} placeholder="Todos"
@@ -121,7 +140,44 @@ export default function AdminMensajesPage() {
           <button type="button" className={`at-filters__btn${!pendientes ? ' is-active' : ''}`} aria-pressed={!pendientes}
             onClick={() => cambiarFiltro(() => setPendientes(false))}>Todos</button>
         </div>
+        <div className="me-busqueda">
+          <input
+            type="search"
+            className="form-control form-control-sm"
+            placeholder="Buscar en asunto o contenido…"
+            value={filtros.q}
+            onChange={(e) => { const q = e.target.value; cambiarFiltro(() => setFiltros((f) => ({ ...f, q }))) }}
+            aria-label="Buscar mensajes"
+          />
+        </div>
       </div>
+
+      {stats && (
+        <div className="me-stats at-card at-card--padded mb-3">
+          <div className="row g-3">
+            <div className="col-auto">
+              <strong className="d-block text-muted small">Total</strong>
+              <span className="badge bg-primary">{stats.total}</span>
+            </div>
+            <div className="col-auto">
+              <strong className="d-block text-muted small">Abiertos</strong>
+              <span className="badge bg-success">{stats.abiertos}</span>
+            </div>
+            <div className="col-auto">
+              <strong className="d-block text-muted small">Cerrados</strong>
+              <span className="badge bg-secondary">{stats.cerrados}</span>
+            </div>
+            <div className="col-auto">
+              <strong className="d-block text-muted small">Sin responder</strong>
+              <span className="badge bg-warning text-dark">{stats.sin_responder}</span>
+            </div>
+            <div className="col-auto">
+              <strong className="d-block text-muted small">Respondidos</strong>
+              <span className="badge bg-info text-dark">{stats.respondidos}</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* El hilo va antes de la bandeja: al abrirlo queda a la vista, no al final de la lista. */}
       {hiloId && (
@@ -136,18 +192,26 @@ export default function AdminMensajesPage() {
 
       {status === 'loading' && <div role="status" aria-label="Cargando mensajes" className="d-grid gap-3"><Skeleton height="7rem" /><Skeleton height="7rem" /></div>}
       {status === 'error' && <ErrorState message={error?.message} onRetry={reload} />}
-      {status === 'ready' && data.length === 0 && (
+      {status === 'ready' && data && data.items.length === 0 && (
         <EmptyState icon="chat" title={pendientes ? 'No hay chats sin responder' : 'Aún no hay chats'} message="Cuando un cliente escriba, aparecerá aquí." />
       )}
-      {status === 'ready' && data.length > 0 && (
-        <div className="d-grid gap-3 mt-3">
-          {data.map((m) => (
-            <MensajeCard key={m.id} mensaje={m} autor={m.autor?.nombre ?? m.nombre_cliente} activo={hiloId === m.id}
-              onOpen={abrirChat} />
-          ))}
-        </div>
+      {status === 'ready' && data && data.items.length > 0 && (
+        <>
+          <div className="d-grid gap-3 mt-3">
+            {data.items.map((m) => (
+              <MensajeCard key={m.id} mensaje={m} autor={m.autor?.nombre ?? m.nombre_cliente} activo={hiloId === m.id}
+                onOpen={abrirChat} />
+            ))}
+          </div>
+          <Paginacion
+            pagina={data.pagina ?? 1}
+            total={data.total ?? 0}
+            tamano={data.tamano ?? TAMANO_PAGINA}
+            onChange={setPagina}
+            label="mensajes"
+          />
+        </>
       )}
-
       <ConfirmDialog open={confirmandoCierre} danger loading={cerrando} title="Cerrar chat"
         confirmLabel="Cerrar chat" cancelLabel="Volver"
         message="El chat quedará en solo lectura para el cliente y para los administradores. No se podrá reabrir."

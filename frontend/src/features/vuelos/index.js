@@ -19,6 +19,8 @@ export default {
       roles: [ROLES.ADMIN] },
     { path: '/admin/vuelos/:id/afectados', title: 'Pasajeros afectados', Component: lazy(() => import('./pages/AfectadosPage')),
       roles: [ROLES.ADMIN] },
+    { path: '/admin/vuelos/:id/promociones', title: 'Promociones', Component: lazy(() => import('./pages/GestionPromocionesPage')),
+      roles: [ROLES.ADMIN] },
     { path: '/admin/vuelos/:id/cancelar', title: 'Cancelar vuelo', Component: lazy(() => import('./pages/CancelarVueloPage')),
       roles: [ROLES.ADMIN] },
     { path: '/admin/vuelos/:id', title: 'Consultar vuelo', Component: lazy(() => import('./pages/ConsultarVueloPage')),

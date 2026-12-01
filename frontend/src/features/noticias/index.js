@@ -1,7 +1,7 @@
 import { lazy } from 'react'
 import { ALL_ROLES, ROLES } from '@/config/roles'
 
-// F2 — módulo Noticias (HU11).
+// F2 — módulo Noticias (HU11, HU39 Sprint 4).
 // Clientes y administradores pueden consultar noticias; la suscripción requiere sesión.
 // /cancelar-suscripcion es pública (se abre desde el enlace del correo, sin sesión).
 export default {
@@ -15,9 +15,21 @@ export default {
       nav: { label: 'Noticias', area: 'main', order: 20 },
     },
     {
+      path: '/admin/noticias',
+      title: 'Noticias (administración)',
+      Component: lazy(() => import('./pages/AdminNoticiasPage')),
+      roles: [ROLES.ADMIN],
+    },
+    {
       path: '/noticias/crear',
       title: 'Crear noticia',
       Component: lazy(() => import('./pages/CrearNoticiaPage')),
+      roles: [ROLES.ADMIN],
+    },
+    {
+      path: '/noticias/:id/editar',
+      title: 'Editar noticia',
+      Component: lazy(() => import('./pages/EditarNoticiaPage')),
       roles: [ROLES.ADMIN],
     },
     {

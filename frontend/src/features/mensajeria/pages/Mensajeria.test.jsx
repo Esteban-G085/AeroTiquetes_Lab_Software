@@ -137,7 +137,8 @@ describe('MensajesPage — el cliente abre chats con motivo (HU32 / HU33)', () =
 describe('AdminMensajesPage — bandeja, hilo y cierre (HU33)', () => {
   beforeEach(() => {
     seedSession({ rol: 'administrador' }, { nombre: 'Jose' })
-    api.listarMensajesAdmin.mockResolvedValue(RESUMENES)
+    api.listarMensajesAdmin.mockResolvedValue({ total: 2, pagina: 1, tamano: 50, items: RESUMENES })
+    api.obtenerEstadisticasBandeja.mockResolvedValue({ total: 2, abiertos: 1, cerrados: 1, sin_responder: 1, respondidos: 1 })
     api.obtenerConversacion.mockImplementation(async (id) => (Number(id) === 2 ? HILO_CERRADO : HILO_ABIERTO))
   })
   const open = async () => {
@@ -149,7 +150,7 @@ describe('AdminMensajesPage — bandeja, hilo y cierre (HU33)', () => {
   it('abre en Sin responder y cierra el hilo al cambiar cualquier filtro', async () => {
     await open()
     expect(screen.getByRole('button', { name: 'Sin responder' })).toHaveAttribute('aria-pressed', 'true')
-    expect(api.listarMensajesAdmin).toHaveBeenCalledWith({ motivo: '', estado: '', sin_responder: true })
+    expect(api.listarMensajesAdmin).toHaveBeenCalledWith({ motivo: '', estado: '', sin_responder: true, pagina: 1, tamano: 50 })
     await userEvent.click(screen.getByRole('button', { name: 'Abrir chat: Consulta sobre reserva' }))
     expect(await screen.findByRole('region', { name: 'Chat: Consulta sobre reserva' })).toBeInTheDocument()
     await userEvent.selectOptions(screen.getByLabelText('Filtrar por estado'), 'cerrado')
@@ -163,9 +164,9 @@ describe('AdminMensajesPage — bandeja, hilo y cierre (HU33)', () => {
   it('filtra por motivo, estado y sin responder', async () => {
     await open()
     await userEvent.click(screen.getByRole('button', { name: 'Sin responder' }))
-    await waitFor(() => expect(api.listarMensajesAdmin).toHaveBeenLastCalledWith({ motivo: '', estado: '', sin_responder: true }))
+    await waitFor(() => expect(api.listarMensajesAdmin).toHaveBeenLastCalledWith({ motivo: '', estado: '', sin_responder: true, pagina: 1, tamano: 50 }))
     await userEvent.selectOptions(screen.getByLabelText('Filtrar por motivo'), 'consulta')
-    await waitFor(() => expect(api.listarMensajesAdmin).toHaveBeenLastCalledWith({ motivo: 'consulta', estado: '', sin_responder: true }))
+    await waitFor(() => expect(api.listarMensajesAdmin).toHaveBeenLastCalledWith({ motivo: 'consulta', estado: '', sin_responder: true, pagina: 1, tamano: 50 }))
   })
 
   it('responde dentro del hilo y recarga la bandeja', async () => {

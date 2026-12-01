@@ -7,6 +7,7 @@ Noticias de vuelos y suscripcion (HU11, Sprint 2, B2-15).
 
 Contrato: `frontend/docs/CONTRATO_ADMIN_VUELOS_NOTICIAS.md`.
 """
+from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
 
 from app.core.deps import DbSession, require_roles
@@ -14,13 +15,12 @@ from app.core.errors import AppError
 from app.modules.noticias import service
 from app.modules.noticias.schemas import (
     CancelarPorToken,
-    NoticiaCrear,
+    NoticiaCrear, NoticiaEditar, NoticiaGestionOut, PaginaNoticiasGestion,
     NoticiaOut,
     PaginaNoticias,
     SuscripcionCrear,
     SuscripcionOut,
 )
-from app.modules.noticias.service import noticia_a_schema
 
 router = APIRouter(tags=["Noticias"])
 
@@ -98,11 +98,10 @@ def consultar_noticia(id: int, db: DbSession):
 # --------------------------------------------------------------------------- administrador: crear noticia
 @router.post(
     "/admin/noticias",
-    response_model=NoticiaOut,
+    response_model=NoticiaGestionOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_roles("administrador"))],
 )
-def crear_noticia_admin(payload: NoticiaCrear, db: DbSession, background_tasks: BackgroundTasks):
+def crear_noticia_admin(payload: NoticiaCrear, db: DbSession, background_tasks: BackgroundTasks, admin=Depends(require_roles("administrador"))):
     """Crea una noticia manualmente (solo administrador) y avisa a los suscriptores en segundo plano."""
     noticia = service.crear_noticia_manual(
         db,
@@ -112,21 +111,19 @@ def crear_noticia_admin(payload: NoticiaCrear, db: DbSession, background_tasks: 
         contenido=payload.contenido,
         imagen_url=payload.imagen_url,
         vigente_hasta=payload.vigente_hasta,
+        id_administrador=admin.id,
     )
     db.commit()
     db.refresh(noticia)
     background_tasks.add_task(service.notificar_suscriptores_de_noticia, noticia.id)
-    vuelo = noticia.vuelo if noticia.id_vuelo else None
-    datos = service.noticia_a_schema(noticia, vuelo)
-    return NoticiaOut(**datos)
+    return service.gestion_schema(noticia)
 
 
 @router.delete(
     "/admin/noticias/{id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_roles("administrador"))],
 )
-def eliminar_noticia_admin(id: int, db: DbSession):
+def eliminar_noticia_admin(id: int, db: DbSession, admin=Depends(require_roles("administrador"))):
     """Borrado logico de una noticia (HU11, solo administrador).
 
     La noticia deja de aparecer en la lista, el detalle y los correos a
@@ -134,6 +131,15 @@ def eliminar_noticia_admin(id: int, db: DbSession):
     sola la noticia asociada a un vuelo. 404 si el id no existe; 204 si ya
     estaba eliminada (idempotente).
     """
-    if not service.eliminar_noticia(db, id):
+    if not service.eliminar_noticia(db, id, admin.id):
         raise AppError("La noticia no existe.", status_code=status.HTTP_404_NOT_FOUND, code="noticia_no_encontrada")
     return None
+
+
+@router.get("/admin/noticias", response_model=PaginaNoticiasGestion)
+def listar_admin(db: DbSession, admin=Depends(require_roles("administrador")), pagina: int=Query(1,ge=1), tamano: int=Query(50,ge=1,le=100), estado: Literal["todos","vigente","vencida","eliminada"]="todos", q: str=Query("",max_length=200)):
+    return service.listar_admin(db,pagina,tamano,estado,q.strip())
+
+@router.put("/admin/noticias/{id}", response_model=NoticiaGestionOut)
+def editar_admin(id: int, datos: NoticiaEditar, db: DbSession, admin=Depends(require_roles("administrador"))):
+    return service.editar_noticia(db,id,datos,admin.id)
