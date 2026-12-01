@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, update as sa_update
+from sqlalchemy import BigInteger, cast, func, select, update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -229,7 +229,10 @@ def _rango_del_dia(dia: date) -> tuple[datetime, datetime]:
 
 def _columna_precio(clase: ClaseVuelo | None):
     """Tarifa cobrada: `costo_primera` para primera, `costo` (económica) en los demás casos, con la
-    promocion activa aplicada (HU25, D6). Misma formula que `aplicar_descuento` (redondeo medio hacia arriba)."""
+    promoción activa aplicada (HU25, D6). Misma fórmula que `aplicar_descuento` (redondeo al peso más
+    cercano). El `cast(BigInteger)` evita desbordamiento de int32 en PostgreSQL y mantiene el
+    redondeo entero también en SQLite.
+    """
     base = Vuelo.costo_primera if clase == ClaseVuelo.PRIMERA else Vuelo.costo
     porcentaje = (
         select(Promocion.porcentaje)
@@ -237,7 +240,7 @@ def _columna_precio(clase: ClaseVuelo | None):
         .correlate(Vuelo)
         .scalar_subquery()
     )
-    return (base * (100 - func.coalesce(porcentaje, 0)) + 50) / 100
+    return (cast(base, BigInteger) * (100 - func.coalesce(porcentaje, 0)) + 50) // 100
 
 
 def _orden_busqueda(orden: OrdenVuelos, clase: ClaseVuelo | None) -> tuple:
@@ -597,48 +600,26 @@ def _numero_asiento(fila: int, columna: str) -> str:
 def generar_asientos(db: Session, vuelo: Vuelo) -> list[Asiento]:
     """Genera los asientos individuales de un vuelo recién programado.
 
-    Distribución por clase según `CUPOS_POR_TIPO`:
-    - Primera clase: filas iniciales, 6 columnas por fila (3-3).
-    - Económica: filas restantes, 6 columnas por fila (3-3).
+    Distribución por clase según `CUPOS_POR_TIPO`, con numeración continua de 6 en 6
+    (1A…25F en nacional). Así el índice histórico de una silla (fila, columna) coincide
+    con su cupo: primera 1–25, económica 26–150. Antes la última fila parcial de primera
+    dejaba un hueco y la económica se desbordaba (26B → 152).
     """
     cupos_economica, cupos_primera = CUPOS_POR_TIPO[vuelo.tipo]
     asientos: list[Asiento] = []
 
-    fila_actual = 1
-    # Primera clase primero
-    filas_primera = -(-cupos_primera // len(_COLUMNAS))  # techo
-    for f in range(fila_actual, fila_actual + filas_primera):
-        for col in _COLUMNAS:
-            if len([a for a in asientos if a.clase == ClaseAsiento.PRIMERA]) >= cupos_primera:
-                break
-            asientos.append(
-                Asiento(
-                    id_vuelo=vuelo.id,
-                    numero=_numero_asiento(f, col),
-                    fila=f,
-                    columna=col,
-                    clase=ClaseAsiento.PRIMERA,
-                    estado=EstadoAsiento.DISPONIBLE,
-                )
+    for indice in range(1, cupos_economica + cupos_primera + 1):
+        fila, columna = divmod(indice - 1, len(_COLUMNAS))
+        asientos.append(
+            Asiento(
+                id_vuelo=vuelo.id,
+                numero=_numero_asiento(fila + 1, _COLUMNAS[columna]),
+                fila=fila + 1,
+                columna=_COLUMNAS[columna],
+                clase=ClaseAsiento.PRIMERA if indice <= cupos_primera else ClaseAsiento.ECONOMICA,
+                estado=EstadoAsiento.DISPONIBLE,
             )
-    fila_actual += filas_primera
-
-    # Economica
-    filas_economica = -(-cupos_economica // len(_COLUMNAS))  # techo
-    for f in range(fila_actual, fila_actual + filas_economica):
-        for col in _COLUMNAS:
-            if len([a for a in asientos if a.clase == ClaseAsiento.ECONOMICA]) >= cupos_economica:
-                break
-            asientos.append(
-                Asiento(
-                    id_vuelo=vuelo.id,
-                    numero=_numero_asiento(f, col),
-                    fila=f,
-                    columna=col,
-                    clase=ClaseAsiento.ECONOMICA,
-                    estado=EstadoAsiento.DISPONIBLE,
-                )
-            )
+        )
 
     db.add_all(asientos)
     db.flush()

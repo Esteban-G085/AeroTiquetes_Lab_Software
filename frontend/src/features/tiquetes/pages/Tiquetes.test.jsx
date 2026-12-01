@@ -187,12 +187,12 @@ describe('Check-in rápido, sin sesión (HU35 / HU38)', () => {
     expect(api.validarRapido).not.toHaveBeenCalled()
   })
 
-  it('valida con el código y el documento tal como se escribieron (el backend normaliza puntos y guiones)', async () => {
+  it('normaliza código y documento antes de buscar (igual que RapidoIn del backend)', async () => {
     api.validarRapido.mockResolvedValue(tiquete())
     await abrir()
     await buscar()
     expect(await screen.findByText(/Check-in disponible hasta/)).toBeInTheDocument()
-    expect(api.validarRapido).toHaveBeenCalledWith({ codigo_reserva: 'ab12cd', documento: '1.234.567-890' })
+    expect(api.validarRapido).toHaveBeenCalledWith({ codigo_reserva: 'AB12CD', documento: '1234567890' })
   })
 
   it('elige silla con el mismo mapa y confirma: el PDF llega por correo y también se puede bajar con código + documento', async () => {
@@ -204,12 +204,12 @@ describe('Check-in rápido, sin sesión (HU35 / HU38)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Continuar' }))
     await userEvent.click(await screen.findByRole('button', { name: /^Silla 6E,/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Elegir esta silla y confirmar check-in' }))
-    expect(api.asientosRapido).toHaveBeenCalledWith({ codigo_reserva: 'ab12cd', documento: '1.234.567-890' })
-    expect(api.confirmarRapido).toHaveBeenCalledWith({ codigo_reserva: 'ab12cd', documento: '1.234.567-890' }, 135)
+    expect(api.asientosRapido).toHaveBeenCalledWith({ codigo_reserva: 'AB12CD', documento: '1234567890' })
+    expect(api.confirmarRapido).toHaveBeenCalledWith({ codigo_reserva: 'AB12CD', documento: '1234567890' }, 135)
     expect(await screen.findByRole('heading', { name: 'Check-in confirmado' })).toBeInTheDocument()
     expect(screen.getByText(/Enviamos el pasabordo en PDF al correo/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Descargar pasabordo/ }))
-    expect(api.descargarPasabordoRapido).toHaveBeenCalledWith({ codigo_reserva: 'ab12cd', documento: '1.234.567-890' })
+    expect(api.descargarPasabordoRapido).toHaveBeenCalledWith({ codigo_reserva: 'AB12CD', documento: '1234567890' })
   })
 
   it('si el código y el documento no coinciden, lo dice sin revelar cuál falló', async () => {

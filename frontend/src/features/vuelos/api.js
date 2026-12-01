@@ -13,7 +13,12 @@ const sinVaciar = (obj) =>
 export async function listarVuelos(filtros = {}) {
   const { data } = await http.get('/admin/vuelos', { params: sinVaciar(filtros) })
   const items = Array.isArray(data) ? data : data?.items ?? []
-  return { total: Number(data?.total ?? items.length), items }
+  return {
+    total: Number(data?.total ?? items.length),
+    pagina: Number(data?.pagina ?? filtros.pagina ?? 1),
+    tamano: Number(data?.tamano ?? 50),
+    items,
+  }
 }
 
 /** HU19 — Catálogo de ciudades para los filtros del panel. */
@@ -84,22 +89,27 @@ export async function reintegrarTiquete(tiqueteId) {
   return data
 }
 
-/** POST /admin/vuelos/{id}/promocion { porcentaje } → PromocionOut (B2-17, HU25). Reemplaza la promoción activa anterior. */
+/** POST /admin/vuelos/{id}/promocion { porcentaje } → PromocionOut (HU25). Reemplaza la activa anterior. */
 export async function aplicarPromocion(id, porcentaje) {
   const { data } = await http.post(`/admin/vuelos/${encodeURIComponent(id)}/promocion`, { porcentaje: Number(porcentaje) })
   return data
 }
 
-/** DELETE /admin/vuelos/{id}/promocion — desactiva la promoción activa (no la borra). */
+/** DELETE /admin/vuelos/{id}/promocion — desactiva la activa (204; 404 si ya no había). */
 export async function desactivarPromocion(id) {
   await http.delete(`/admin/vuelos/${encodeURIComponent(id)}/promocion`)
 }
 
 /** GET /admin/vuelos/realizados → vuelos con estado `sucedido` o `realizado` (B2-14). */
-export async function listarVuelosRealizados() {
-  const { data } = await http.get('/admin/vuelos/realizados')
+export async function listarVuelosRealizados(filtros = {}) {
+  const { data } = await http.get('/admin/vuelos/realizados', { params: sinVaciar(filtros) })
   const items = Array.isArray(data) ? data : data?.items ?? []
-  return { total: Number(data?.total ?? items.length), items }
+  return {
+    total: Number(data?.total ?? items.length),
+    pagina: Number(data?.pagina ?? filtros.pagina ?? 1),
+    tamano: Number(data?.tamano ?? 50),
+    items,
+  }
 }
 
 /** HU13 — Obtener los asientos individuales de un vuelo con su estado. */

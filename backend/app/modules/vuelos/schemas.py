@@ -5,7 +5,7 @@ Refleja EXACTAMENTE lo que el frontend (F2) espera: ver `frontend/docs/CONTRATO_
 Nombres en snake_case; fechas como instantes ISO 8601 en UTC (terminan en `Z`); el front
 las muestra en la zona horaria de cada ciudad.
 """
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -106,6 +106,9 @@ class VueloOut(BaseModel):
     precio_efectivo: int | None = Field(
         None, description="Tarifa cobrada por persona segun la clase pedida en la busqueda, con la promocion vigente."
     )
+    precio_efectivo_economica: int | None = None
+    precio_efectivo_primera: int | None = None
+    promocion_porcentaje: int = 0
     cupos_economica: int
     cupos_primera: int
     fecha_programacion: datetime
@@ -119,13 +122,44 @@ class VueloOut(BaseModel):
     @model_validator(mode="after")
     def _precio_por_defecto(self):
         # Los detalles y otras respuestas que no piden clase muestran la tarifa economica.
+        # Contrato canónico (B1/F1): `costo_efectivo` / `costo_primera_efectivo`.
         if self.costo_efectivo is None:
             self.costo_efectivo = self.costo
         if self.costo_primera_efectivo is None:
             self.costo_primera_efectivo = self.costo_primera
         if self.precio_efectivo is None:
             self.precio_efectivo = self.costo_efectivo
+        # Compatibilidad con el panel B2: los mismos importes con nombres `precio_efectivo_*`.
+        if self.precio_efectivo_economica is None:
+            self.precio_efectivo_economica = self.costo_efectivo
+        if self.precio_efectivo_primera is None:
+            self.precio_efectivo_primera = self.costo_primera_efectivo
         return self
+
+
+def vuelo_con_promocion(vuelo: Vuelo, clase=None, *, ahora=None) -> VueloOut:
+    """VueloOut con la promoción vigente aplicada a ambas clases.
+
+    Expone el contrato canónico (`promocion`, `costo_efectivo`, `costo_primera_efectivo`) y, para el
+    panel B2, los aliases `precio_efectivo_*` / `promocion_porcentaje` con los mismos importes.
+    """
+    from app.modules.vuelos.models import aplicar_descuento
+
+    instante = ahora or datetime.now(timezone.utc)
+    porcentaje = 0
+    if vuelo.estado == EstadoVuelo.PROGRAMADO and vuelo.salida_utc > instante:
+        porcentaje = next((p.porcentaje for p in vuelo.promociones if p.activa), 0)
+    eco = aplicar_descuento(vuelo.costo, porcentaje)
+    primera = aplicar_descuento(vuelo.costo_primera, porcentaje)
+    return VueloOut.model_validate(vuelo).model_copy(update={
+        "precio_efectivo": primera if clase == ClaseVuelo.PRIMERA else eco,
+        "precio_efectivo_economica": eco,
+        "precio_efectivo_primera": primera,
+        "promocion_porcentaje": porcentaje,
+        "promocion": PromocionVuelo(porcentaje=porcentaje) if porcentaje else None,
+        "costo_efectivo": eco,
+        "costo_primera_efectivo": primera,
+    })
 
 
 class PaginaVuelos(BaseModel):
@@ -141,45 +175,14 @@ class PaginaVuelos(BaseModel):
         """Pagina de respuesta a partir de modelos `Vuelo` de SQLAlchemy."""
         items = []
         for vuelo in vuelos:
-            item = VueloOut.model_validate(vuelo)
-            if clase == ClaseVuelo.PRIMERA:
-                item = item.model_copy(update={"precio_efectivo": vuelo.costo_primera_efectivo})
+            item = vuelo_con_promocion(vuelo, clase)
             items.append(item)
         return cls(total=total, pagina=pagina, tamano=tamano, items=items)
 
 
 def vuelo_con_tiquetes_vendidos(vuelo: Vuelo, tiquetes_vendidos: int = 0) -> VueloOut:
     """Construye un VueloOut a partir de un modelo Vuelo, agregando tiquetes_vendidos."""
-    return VueloOut(
-        id=vuelo.id,
-        codigo=vuelo.codigo,
-        tipo=vuelo.tipo,
-        estado=vuelo.estado,
-        origen=CiudadVuelo(
-            codigo=vuelo.origen.codigo,
-            nombre=vuelo.origen.nombre,
-            pais=vuelo.origen.pais,
-            zona_horaria=vuelo.origen.zona_horaria,
-        ),
-        destino=CiudadVuelo(
-            codigo=vuelo.destino.codigo,
-            nombre=vuelo.destino.nombre,
-            pais=vuelo.destino.pais,
-            zona_horaria=vuelo.destino.zona_horaria,
-        ),
-        salida_utc=vuelo.salida_utc,
-        llegada_utc=vuelo.llegada_utc,
-        duracion_min=vuelo.duracion_min,
-        costo=vuelo.costo,
-        costo_primera=vuelo.costo_primera,
-        cupos_economica=vuelo.cupos_economica,
-        cupos_primera=vuelo.cupos_primera,
-        fecha_programacion=vuelo.fecha_programacion,
-        tiquetes_vendidos=tiquetes_vendidos,
-        promocion=vuelo.promocion,
-        costo_efectivo=vuelo.costo_efectivo,
-        costo_primera_efectivo=vuelo.costo_primera_efectivo,
-    )
+    return vuelo_con_promocion(vuelo).model_copy(update={"tiquetes_vendidos": tiquetes_vendidos})
 
 
 class AsientoOut(BaseModel):

@@ -4,6 +4,7 @@ import { useToast } from '@/components/feedback'
 import { BackLink, PageHeader } from '@/components/layout'
 import { Button, Card, Input, Notice } from '@/components/ui'
 import { crearNoticia } from '../api'
+import { validarNoticia } from '../rules'
 import '../noticias.css'
 
 /** HU11 (admin) — Crear una noticia manualmente (solo administrador). */
@@ -39,16 +40,13 @@ export default function CrearNoticiaPage() {
   async function enviar(e) {
     e.preventDefault()
     limpiarErrores()
+    const { errores: locales, payload } = validarNoticia({ titulo, contenido, imagenUrl, idVuelo, vigenteHasta })
+    if (Object.keys(locales).length) {
+      setErrores(locales)
+      return
+    }
     setEnviando(true)
     try {
-      const payload = {
-        tipo: 'vuelo',
-        titulo: titulo.trim() || null,
-        contenido: contenido.trim() || null,
-        imagen_url: imagenUrl.trim() || null,
-        id_vuelo: idVuelo ? Number(idVuelo) : null,
-        vigente_hasta: vigenteHasta || null,
-      }
       await crearNoticia(payload)
       toast.success('Noticia creada correctamente.')
       navigate('/noticias', { replace: true })
@@ -152,6 +150,7 @@ export default function CrearNoticiaPage() {
             type="datetime-local"
             value={vigenteHasta}
             onChange={handleVigenteHastaChange}
+            error={errores.vigente_hasta}
           />
         </div>
 

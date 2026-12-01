@@ -11,6 +11,7 @@
 }
 .vu-filters > .at-field { margin-bottom: 0; }
 .vu-filters__clear { align-self: end; margin-bottom: .1rem; }
+.vu-count { margin: 0 0 1rem; color: var(--at-muted); font-size: var(--at-text-sm); font-weight: 600; }
 
 /* ═══ Tabla de vuelos (la estructura vive en el .at-table del núcleo) ═══ */
 .vu-table__cell { display: block; }
@@ -18,6 +19,15 @@
 .vu-table__route { display: block; font-weight: 700; }
 .vu-table__cities { display: block; color: var(--at-muted); font-size: var(--at-text-xs); }
 .vu-table__val { white-space: nowrap; }
+.vu-table__promo { display: block; color: var(--at-blue-700); font-size: var(--at-text-xs); font-weight: 700; }
+
+/* ═══ Promociones (HU25) ════════════════════════════════════════════════ */
+.vu-promocion { display: grid; gap: 1rem; margin-top: 1.5rem; }
+.vu-promocion__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; }
+.vu-promocion__titulo { margin: .15rem 0 0; font-size: 1.15rem; color: var(--at-blue-800); }
+.vu-promocion__precios { margin-top: -.25rem; }
+.vu-promocion__antes { color: var(--at-muted); font-size: var(--at-text-xs); text-decoration: line-through; }
+.vu-promocion__aviso { margin: 0; }
 
 /* Esqueleto de la tabla mientras llegan los vuelos (DISENO.md §4) */
 .vu-skeleton { display: grid; gap: 1.1rem; padding: 1.25rem 1rem; }

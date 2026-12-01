@@ -4,7 +4,7 @@ import { ApiError } from '@/services/apiError'
 import { TARJETA_VACIA, TIPOS_TARJETA, validarTarjeta } from '../validators'
 
 /**
- * Registrar o modificar una tarjeta (HU17). Al modificar, el código se vuelve a pedir: el backend no lo devuelve.
+ * Registrar o modificar una tarjeta (HU17). Al modificar, número y CVV son opcionales: el backend los conserva si no se escriben.
  * onSave(values) debe lanzar ApiError si el backend rechaza; sus `fields` se pintan en cada campo.
  */
 export default function TarjetaDialog({ open, tarjeta, onSave, onClose }) {
@@ -28,7 +28,7 @@ function Formulario({ tarjeta, onSave, onClose }) {
 
   async function submit(e) {
     e.preventDefault()
-    const found = validarTarjeta(values)
+    const found = validarTarjeta(values, new Date(), { edicion: editando })
     setErrors(found)
     if (Object.keys(found).length) { setFormError(''); return }
     setSaving(true); setFormError('')
@@ -61,7 +61,7 @@ function Formulario({ tarjeta, onSave, onClose }) {
           <div className="col-6"><Input label="Vencimiento" name="vencimiento" placeholder="MM/AA" autoComplete="off" value={values.vencimiento} onChange={onChange} error={errors.vencimiento} /></div>
           <div className="col-6">
             <Input label="Código de seguridad" name="codigo" inputMode="numeric" autoComplete="off" value={values.codigo} onChange={onChange}
-              error={errors.codigo} hint={editando ? 'Vuelve a escribirlo para guardar los cambios.' : undefined} />
+              error={errors.codigo} hint={editando ? 'Opcional: solo si quieres cambiarlo.' : undefined} />
           </div>
         </div>
       </form>

@@ -41,9 +41,13 @@ describe('reglas individuales', () => {
     expect(rules.fecha_nacimiento('1800-01-01', { today })).toBeTruthy()
     expect(rules.fecha_nacimiento('2026-13-45', { today })).toBeTruthy()
   })
-  it('correo', () => {
+  it('correo (mismo criterio que EmailStr en compra)', () => {
     expect(rules.correo('a@b')).toBeTruthy()
     expect(rules.correo('a@b.co')).toBeNull()
+    expect(rules.correo('ana..perez@correo.com')).toBeTruthy()
+    expect(rules.correo('ana@-correo.com')).toBeTruthy()
+    expect(rules.correo('ana@correo.c')).toBeTruthy()
+    expect(rules.correo('ana Perez@correo.com')).toBeTruthy()
   })
   it('usuario: 4 a 20, sin espacios ni símbolos', () => {
     expect(rules.usuario('abc')).toBeTruthy()

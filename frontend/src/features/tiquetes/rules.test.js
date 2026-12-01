@@ -1,5 +1,5 @@
 import {
-  COLUMNAS, LETRAS, agruparAsientos, evaluarCambioSilla, evaluarCheckin, pasabordoAnulado, pasabordoVigente, posicionDe, rangoDe, sillaDe, ventanaCheckin,
+  COLUMNAS, LETRAS, agruparAsientos, evaluarCambioSilla, evaluarCheckin, normalizarRapido, pasabordoAnulado, pasabordoVigente, posicionDe, rangoDe, sillaDe, validarRapido, ventanaCheckin,
 } from './rules'
 
 const H = 3_600_000
@@ -15,6 +15,22 @@ describe('ventana de check-in (HU34: desde 24 h hasta 1 h antes)', () => {
     expect(ventanaCheckin(SALIDA, s - 24 * H).estado).toBe('abierta')
     expect(ventanaCheckin(SALIDA, s - H).estado).toBe('abierta')
     expect(ventanaCheckin(SALIDA, s - H + 1).estado).toBe('cerrada')
+  })
+})
+
+describe('check-in rápido (HU35)', () => {
+  it('exige código y documento con las longitudes de RapidoIn', () => {
+    expect(Object.keys(validarRapido({}))).toEqual(['codigo_reserva', 'documento'])
+    expect(validarRapido({ codigo_reserva: 'ABC', documento: '1' })).toMatchObject({
+      codigo_reserva: expect.stringMatching(/4 y 20/), documento: expect.stringMatching(/3 y 40/),
+    })
+    expect(validarRapido({ codigo_reserva: 'AB12CD', documento: '1034567890' })).toEqual({})
+    expect(validarRapido({ codigo_reserva: 'A'.repeat(21), documento: 'B'.repeat(41) })).toHaveProperty('codigo_reserva')
+  })
+  it('normaliza igual que el backend antes de buscar', () => {
+    expect(normalizarRapido({ codigo_reserva: ' ab 12 cd ', documento: '1.034 567-890' })).toEqual({
+      codigo_reserva: 'AB12CD', documento: '1034567890',
+    })
   })
 })
 

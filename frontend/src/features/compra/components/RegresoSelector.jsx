@@ -1,4 +1,4 @@
-import { Icon, Notice } from '@/components/ui'
+import { Button, Icon, Notice } from '@/components/ui'
 import { LoadingState } from '@/components/feedback'
 import { formatDateTime, formatDuration, formatPrice } from '@/utils/format'
 import { precioParaClase } from '../rules'
@@ -8,9 +8,16 @@ import { precioParaClase } from '../rules'
  * Solo presenta los vuelos que le entrega la página; no busca por su cuenta.
  * Muestra la tarifa de la clase elegida y, si difiere, la de la otra clase.
  */
-export default function RegresoSelector({ status, vuelos = [], value, onChange, error, clase }) {
+export default function RegresoSelector({ status, vuelos = [], value, onChange, error, clase, onRetry }) {
   if (status === 'loading') return <LoadingState label="Buscando vuelos de regreso…" />
-  if (status === 'error') return <Notice tone="danger">{error ?? 'No pudimos cargar los vuelos de regreso.'}</Notice>
+  if (status === 'error') {
+    return (
+      <Notice tone="danger">
+        {error ?? 'No pudimos cargar los vuelos de regreso.'}
+        {onRetry && <Button variant="link" size="sm" className="ms-2 p-0 align-baseline" onClick={onRetry}>Reintentar</Button>}
+      </Notice>
+    )
+  }
   if (!vuelos.length) {
     return <Notice tone="warning">No hay vuelos de regreso programados para este trayecto. Puedes comprar solo la ida.</Notice>
   }
@@ -36,8 +43,8 @@ export default function RegresoSelector({ status, vuelos = [], value, onChange, 
               {v.precio_primera != null && v.precio_primera !== v.precio && (
                 <small className="co-regreso__otra">
                   {clase === 'primera'
-                    ? `Económica ${formatPrice(v.precio, v.moneda)}`
-                    : `Primera ${formatPrice(v.precio_primera, v.moneda)}`}
+                    ? `Económica ${formatPrice(precioParaClase(v, 'economica'), v.moneda)}`
+                    : `Primera ${formatPrice(precioParaClase(v, 'primera'), v.moneda)}`}
                 </small>
               )}
             </span>

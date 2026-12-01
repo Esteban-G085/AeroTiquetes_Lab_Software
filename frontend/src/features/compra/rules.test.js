@@ -1,5 +1,5 @@
 import {
-  MAX_TIQUETES_VUELO, VIAJERO_VACIO, cupoRestante, datosViajeroDesdePerfil, edadEn, esMayorDeEdad,
+  MAX_TIQUETES_VUELO, VIAJERO_VACIO, cupoRestante, cuposParaClase, datosViajeroDesdePerfil, edadEn, esMayorDeEdad,
   msRestantesReserva, normalizarDocumento, puedeCancelarCompra, reservaVigente, validarViajero, validarViajeros,
 } from './rules'
 
@@ -68,6 +68,15 @@ describe('validarViajeros (reglas por vuelo)', () => {
     expect(r.ok).toBe(false)
     expect(r.porViajero[1].documento).toMatch(/ya está/)
   })
+  it('RF09: puntos, espacios y guiones no disfrazan un documento repetido', () => {
+    const r = validarViajeros([adulto('1.034.567-890'), adulto('1034567890')], opts)
+    expect(r.ok).toBe(false)
+    expect(r.porViajero[1].documento).toMatch(/ya está/)
+  })
+  it('usa el mismo validador de correo que el registro (EmailStr)', () => {
+    expect(validarViajero(adulto('A12345', { correo: 'ana..perez@correo.com' })).correo).toBeTruthy()
+    expect(validarViajero(adulto('A12345', { correo: 'ana@correo.co' })).correo).toBeUndefined()
+  })
   it('RF18: un menor no puede ser el único viajero', () => {
     const menor = adulto('M11111', { fecha_nacimiento: '2015-01-01' })
     const r = validarViajeros([menor], opts)
@@ -88,6 +97,15 @@ describe('validarViajeros (reglas por vuelo)', () => {
     expect(r.ok).toBe(false)
     expect(r.general[0]).toMatch(/1 tiquete más/)
     expect(validarViajeros(dos, { ...opts, tiquetesCliente: 5 }).general[0]).toMatch(/máximo por cliente/)
+  })
+  it('D4: los cupos se cuentan por clase, no sumando económica y primera', () => {
+    const vuelo = { cupos_economica: 0, cupos_primera: 2 }
+    expect(cuposParaClase(vuelo, 'economica')).toBe(0)
+    expect(cuposParaClase(vuelo, 'primera')).toBe(2)
+    expect(cuposParaClase({ id: 7 }, 'primera')).toBeUndefined()
+    const dos = [adulto('A12345'), adulto('B67890')]
+    expect(validarViajeros(dos, { ...opts, cuposDisponibles: 1 }).general[0]).toMatch(/Solo quedan 1 cupo/)
+    expect(validarViajeros(dos, { ...opts, cuposDisponibles: 0 }).general[0]).toMatch(/No hay cupos disponibles/)
   })
 })
 

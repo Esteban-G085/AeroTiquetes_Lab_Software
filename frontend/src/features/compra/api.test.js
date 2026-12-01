@@ -1,5 +1,6 @@
 import { http } from '@/services/http'
 import { ApiError } from '@/services/apiError'
+import { precioEfectivo } from '@/utils/precio'
 import {
   adaptarError, adaptarVuelo, agruparOperacion, cancelarCompra, cancelarReserva, crearCompra, crearReserva,
   listarVuelosRegreso, obtenerHistorial, obtenerVuelo, pagarReserva,
@@ -22,6 +23,10 @@ const TIQUETE = (id, vueloId, over = {}) => ({
   id, codigo_reserva: `COD${id}`, estado: 'comprado', clase: 'economica', trayecto: 'unico', numero_silla: 14, precio: 300000,
   vuelo: RESUMEN(vueloId), viajero: { documento: `DOC${id}`, nombres: 'Ana', apellidos: 'Gómez', correo: `ana${id}@correo.com` }, ...over,
 })
+const DOS_TRAMOS = [
+  TIQUETE(9, 7),
+  { ...TIQUETE(10, 8), clase: 'primera' },
+]
 const OPERACION = (over = {}) => ({
   tipo: 'compra', id: 9, estado: 'pagada', creada_en: '2026-11-11T15:00:00Z', expira_en: null, total: 900000, id_reserva: null,
   tiquetes: [TIQUETE(1, 7), TIQUETE(2, 7), TIQUETE(3, 8)], ...over,
@@ -49,11 +54,63 @@ describe('adaptarVuelo', () => {
     })
   })
 
+  it('conserva los cupos de cada clase para que la pantalla no sume económica y primera', () => {
+    expect(adaptarVuelo(VUELO_B2)).toMatchObject({ cupos_economica: 100, cupos_primera: 20, cupos_disponibles: 120 })
+  })
+
   it('un vuelo resumido (sin cupos ni costo) no inventa cupos y calcula la duración', () => {
     const v = adaptarVuelo(RESUMEN(8), { precio: 250000 })
     expect(v.cupos_disponibles).toBeUndefined()
+    expect(v.cupos_economica).toBeUndefined()
     expect(v.precio).toBe(250000)
     expect(v.duracion_min).toBe(65)
+  })
+})
+
+describe('HU25: la promoción llega a la compra', () => {
+  const VUELO_PROMO = {
+    ...VUELO_B2,
+    costo_primera: 450000,
+    costo_efectivo: 225000,
+    costo_primera_efectivo: 337500,
+    promocion: { porcentaje: 25 },
+  }
+
+  it('adaptarVuelo conserva las tarifas efectivas del backend', () => {
+    const v = adaptarVuelo(VUELO_PROMO)
+    expect(v).toMatchObject({
+      precio: 300000,
+      precio_efectivo: 225000,
+      precio_primera: 450000,
+      precio_primera_efectivo: 337500,
+      promocion: { porcentaje: 25 },
+    })
+    expect(precioEfectivo(v)).toBe(225000)
+    expect(precioEfectivo(v, 'primera')).toBe(337500)
+  })
+
+  it('obtenerVuelo no pierde la promoción al adaptar la respuesta', async () => {
+    http.get.mockImplementation(async (url) => (
+      url === '/vuelos/7' ? { data: VUELO_PROMO } : { data: { vuelo_id: 7, activos: 0 } }
+    ))
+    const v = await obtenerVuelo(7)
+    expect(precioEfectivo(v)).toBe(225000)
+    expect(v.promocion).toEqual({ porcentaje: 25 })
+  })
+
+  it('listarVuelosRegreso conserva la promoción en el vuelo de vuelta', async () => {
+    http.get.mockResolvedValue({ data: [{ ...VUELO_PROMO, id: 9 }] })
+    const [v] = await listarVuelosRegreso(7)
+    expect(precioEfectivo(v)).toBe(225000)
+  })
+
+  it('el historial usa el precio pagado del tiquete, no una promoción antigua', () => {
+    const [grupo] = agruparOperacion({
+      id: 9, tipo: 'compra', estado: 'pagada', creada_en: '2026-11-11T15:00:00Z', expira_en: null,
+      tiquetes: [TIQUETE(1, 7, { vuelo: { ...VUELO_PROMO, id: 7 } })],
+    })
+    expect(grupo.vuelo.promocion).toBeNull()
+    expect(precioEfectivo(grupo.vuelo)).toBe(300000)
   })
 })
 
@@ -116,6 +173,26 @@ describe('agruparOperacion', () => {
     const op = OPERACION({ tipo: 'reserva', estado: 'activa', expira_en: '2026-11-12T15:00:00Z', tiquetes: [TIQUETE(5, 7, { estado: 'reservado' })] })
     expect(agruparOperacion(op)[0]).toMatchObject({ id: '9:5', estado: 'activa', expira_en: '2026-11-12T15:00:00Z', total: 300000 })
     expect(agruparOperacion({ ...op, estado: 'vencida' })[0].estado).toBe('vencida')
+  })
+
+  it('respeta los estados canónicos: pagada, parcialmente_cancelada y comprada', () => {
+    const tiquetes = [TIQUETE(1, 7)]
+    expect(agruparOperacion(OPERACION({ estado: 'pagada', tiquetes }))[0].estado).toBe('confirmada')
+    expect(agruparOperacion(OPERACION({ estado: 'parcialmente_cancelada', tiquetes }))[0].estado).toBe('parcialmente_cancelada')
+    expect(agruparOperacion(OPERACION({ tipo: 'reserva', estado: 'comprada', tiquetes }))[0].estado).toBe('comprada')
+  })
+
+  it('conserva el precio, check-in, decisión y pasabordo de cada tiquete', () => {
+    const op = OPERACION({ tiquetes: [
+      TIQUETE(1, 7, { precio: 300000, checkin_en: '2026-11-20T10:00:00Z', pasabordo: { codigo: 'PB1', anulado_en: null } }),
+      TIQUETE(2, 7, { precio: 250000, decision_cancelacion: 'pendiente' }),
+    ] })
+    const grupo = agruparOperacion(op)[0]
+    expect(grupo.tiquetes[0]).toMatchObject({
+      precio: 300000, checkin_en: '2026-11-20T10:00:00Z', pasabordo: { codigo: 'PB1', anulado_en: null },
+    })
+    expect(grupo.tiquetes[1]).toMatchObject({ precio: 250000, decision_cancelacion: 'pendiente' })
+    expect(grupo.total).toBe(550000)
   })
 })
 
@@ -213,6 +290,24 @@ describe('historial y cancelaciones', () => {
     expect(h.reservas.map((r) => r.id)).toEqual(['30:9'])
   })
 
+  it('el historial no se trunca en 20 páginas', async () => {
+    const total = 21
+    http.get.mockImplementation(async (url, { params } = {}) => {
+      if (params.tipo === 'reserva') return { data: { total: 0, items: [] } }
+      return {
+        data: {
+          total,
+          pagina: params.pagina,
+          tamano: 50,
+          items: [OPERACION({ id: 100 + params.pagina, tiquetes: [TIQUETE(params.pagina, 7)] })],
+        },
+      }
+    })
+    const h = await obtenerHistorial()
+    expect(h.compras).toHaveLength(total)
+    expect(http.get).toHaveBeenCalledTimes(total + 1) // 21 compras + 1 consulta vacía de reservas
+  })
+
   it('cancelarCompra manda solo los tiquetes de ese vuelo y devuelve reintegro y saldo', async () => {
     http.post.mockResolvedValue({ data: { operacion: {}, reintegro: 600000, saldo: 1250000 } })
     const r = await cancelarCompra('9:1,2')
@@ -226,11 +321,12 @@ describe('historial y cancelaciones', () => {
     expect(http.post).toHaveBeenCalledWith('/reservas/30/cancelar')
   })
 
-  it('pagarReserva llama a /comprar y devuelve la compra y el saldo', async () => {
-    http.post.mockResolvedValue({ data: OPERACION({ id: 31, id_reserva: 30, tiquetes: [TIQUETE(9, 7)] }) })
+  it('pagarReserva devuelve todos los tramos de la operación (ida y vuelta)', async () => {
+    http.post.mockResolvedValue({ data: OPERACION({ id: 31, id_reserva: 30, tiquetes: DOS_TRAMOS }) })
     const r = await pagarReserva('30:9')
     expect(http.post).toHaveBeenCalledWith('/reservas/30/comprar')
-    expect(r.compra).toMatchObject({ id: '31:9', estado: 'confirmada' })
+    expect(r.compras.map((c) => c.id)).toEqual(['31:9', '31:10'])
+    expect(r.compras[0]).toMatchObject({ estado: 'confirmada' })
     expect(r.saldo).toBe(650000)
   })
 })

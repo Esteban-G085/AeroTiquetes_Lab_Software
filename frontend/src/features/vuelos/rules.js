@@ -2,6 +2,8 @@
 // El backend (B2) es la autoridad: si rechaza, se muestra su mensaje.
 // Las claves son las del contrato real: `salida_utc`, `costo`, `costo_primera` (ver docs/CONTRATO_VUELOS.md).
 
+import { clasificarVuelo } from '@/domain/ciudades'
+
 /** Estados del vuelo (SRS Vuelos RF11–RF13). "sucedido" = ya llegó su hora de salida; "realizado" = se completó. */
 export const ESTADOS_VUELO = {
   programado: { label: 'Programado', tone: 'success' },
@@ -14,8 +16,10 @@ export const estadoVuelo = (e) => ESTADOS_VUELO[e] ?? { label: e, tone: 'neutral
 export const DURACION_MIN = 10        // minutos
 export const DURACION_MAX = 1440      // 24 h
 export const PRECIO_MAX = 100_000_000
+export const PROMOCION_MIN = 1        // HU25: porcentaje entero de descuento
+export const PROMOCION_MAX = 100
 
-const REQUIRED = 'Este campo es obligatorio.'
+export const REQUIRED = 'Este campo es obligatorio.'
 
 /** Zona en la que el administrador programa y edita (HU18): hora de Colombia, sea cual sea el aeropuerto de origen. */
 export const ZONA_PROGRAMACION = 'America/Bogota'
@@ -87,27 +91,69 @@ export const payloadVuelo = payloadEditarVuelo
 
 const entero = (v) => /^\d+$/.test(String(v ?? '').trim())
 
-/** { campo: mensaje } solo de los campos inválidos. */
-export function validarVuelo(values) {
+/** Instante UTC de una fecha/hora programada en Colombia (UTC-5 todo el año). */
+export function instanteColombia(fecha, hora) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha ?? '')) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(hora ?? ''))) return null
+  const instant = Date.parse(`${fecha}T${hora}:00Z`) + 5 * 3_600_000
+  return Number.isFinite(instant) ? instant : null
+}
+
+/**
+ * Todas las reglas de programación/edición de vuelos en un solo lugar (HU12/HU18).
+ * Acepta las claves del contrato (`precio`, `precio_primera`, `duracion_min`) y las del
+ * formulario (`costo`, `costoPrimera`, `horas`, `minutos`). `vuelo` habilita las reglas
+ * exclusivas de edición (instante futuro y prohibición de cambiar nacional↔internacional).
+ * → { campo: mensaje } solo de los campos inválidos.
+ */
+export function validarVuelo(values, { ahora = Date.now(), vuelo = null } = {}) {
   const e = {}
-  if (!values.fecha) e.fecha = REQUIRED
+  if (!values.fecha) e.fecha = 'Indica la fecha de salida.'
   else if (!/^\d{4}-\d{2}-\d{2}$/.test(values.fecha) || Number.isNaN(Date.parse(values.fecha))) e.fecha = 'Fecha no válida.'
   if (!values.hora) e.hora = REQUIRED
   else if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(values.hora)) e.hora = 'Hora no válida (HH:MM).'
-  if (!values.origen) e.origen = 'Selecciona una opción.'
-  if (!values.destino) e.destino = 'Selecciona una opción.'
+
+  // La fecha y la hora se validan JUNTAS: "hoy a las 08:00" con las 10:00 ya pasó (D5).
+  if (!e.fecha && !e.hora) {
+    const salida = instanteColombia(values.fecha, values.hora)
+    if (salida !== null && salida <= ahora) e.fecha = 'La salida debe ser futura (hora de Colombia).'
+  }
+
+  if (!values.origen) e.origen = 'Selecciona la ciudad de origen.'
+  if (!values.destino) e.destino = 'Selecciona la ciudad de destino.'
   else if (values.origen && values.origen === values.destino) e.destino = 'El destino debe ser distinto del origen.'
+
+  if (values.origen && values.destino && !e.destino) {
+    const tipo = clasificarVuelo(values.origen, values.destino)
+    if (!tipo) {
+      e.destino = 'Combinación no permitida: un vuelo internacional solo une una ciudad autorizada de Colombia (Pereira, Bogotá, Medellín, Cali o Cartagena) con una ciudad del exterior.'
+    } else if (vuelo) {
+      const tipoAnterior = vuelo.tipo ?? clasificarVuelo(vuelo.origen?.codigo, vuelo.destino?.codigo)
+      if (tipoAnterior && tipo !== tipoAnterior) {
+        e.tipo = 'No se puede cambiar el tipo de vuelo (nacional/internacional) una vez programado.'
+      }
+    }
+  }
 
   const duracion = values.duracion_min == null ? duracionDe(values.horas, values.minutos) : values.duracion_min
   if (!String(duracion ?? '').trim()) e.duracion_min = REQUIRED
   else if (!entero(duracion) || Number(duracion) < DURACION_MIN || Number(duracion) > DURACION_MAX) {
     e.duracion_min = `Escribe minutos enteros entre ${DURACION_MIN} y ${DURACION_MAX}.`
   }
+  // Los campos del formulario deben ser enteros: "1,5 h" no es una duración válida para B2.
+  if (values.horas != null && !entero(values.horas)) e.horas = 'Escribe horas enteras.'
+  if (values.minutos != null && !entero(values.minutos)) e.minutos = 'Escribe minutos enteros.'
 
   const precio = values.precio ?? values.costo
   if (!String(precio ?? '').trim()) e.precio = REQUIRED
   else if (!entero(precio) || Number(precio) <= 0) e.precio = 'Escribe un valor entero mayor a 0.'
   else if (Number(precio) > PRECIO_MAX) e.precio = 'El valor máximo es $100.000.000.'
+
+  // La tarifa de primera es opcional (si se omite, el backend la iguala a la económica).
+  const primera = values.precio_primera ?? values.costoPrimera
+  if (String(primera ?? '').trim()) {
+    if (!entero(primera) || Number(primera) <= 0) e.precio_primera = 'Escribe un valor entero mayor a 0.'
+    else if (Number(primera) > PRECIO_MAX) e.precio_primera = 'El valor máximo es $100.000.000.'
+  }
   return e
 }
 
@@ -169,23 +215,28 @@ export function validarCancelacion({ causa, detalle }, requiereCausa) {
   return e
 }
 
-// ── Promociones (HU25, D6) ──
+// ── Promociones (HU25, D6): contrato canónico B1/F1 ──
 /** Descuento entero entre 1 y 100. → mensaje o null */
 export function validarPorcentaje(valor) {
   const t = String(valor ?? '').trim()
   if (!t) return 'Este campo es obligatorio.'
   if (!/^\d+$/.test(t)) return 'Escribe un número entero, sin decimales.'
   const n = Number(t)
-  if (n < 1 || n > 100) return 'El descuento debe estar entre 1 y 100.'
+  if (n < PROMOCION_MIN || n > PROMOCION_MAX) return `El descuento debe estar entre ${PROMOCION_MIN} y ${PROMOCION_MAX}.`
   return null
 }
+
+/** Alias usado por el panel B2 (HU25): mismo contrato que `validarPorcentaje`. */
+export const validarPromocion = validarPorcentaje
 
 /** Vista previa del precio con descuento (solo informativa: el backend calcula y redondea). */
 export const precioConDescuento = (precio, porcentaje) => Math.round(Number(precio) * (100 - Number(porcentaje)) / 100)
 
 /** ¿Se puede aplicar promoción? Solo a un vuelo programado que no ha salido (D6: vigente hasta la salida). */
 export function evaluarPromocion(v, ahora = Date.now()) {
-  if (v.estado !== 'programado' || Date.parse(salidaDe(v)) <= ahora) return { puede: false, motivo: 'Solo se aplica promoción a vuelos programados que aún no han salido.' }
+  if (v.estado !== 'programado' || Date.parse(salidaDe(v)) <= ahora) {
+    return { puede: false, motivo: 'Solo se aplica promoción a vuelos programados que aún no han salido.' }
+  }
   return { puede: true, motivo: null }
 }
 

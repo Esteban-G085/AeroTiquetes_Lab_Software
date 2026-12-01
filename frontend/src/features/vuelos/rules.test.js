@@ -1,6 +1,7 @@
 import {
-  CAUSAS_CANCELACION, decisionDe, estaPendiente, evaluarCancelacion, evaluarEdicion, evaluarPromocion, partesEnZona, payloadEditarVuelo, payloadVuelo,
-  personaDe, precioConDescuento, puedeReintegrar, validarCancelacion, validarPorcentaje, validarVuelo, valoresDesdeVuelo,
+  CAUSAS_CANCELACION, decisionDe, estaPendiente, evaluarCancelacion, evaluarEdicion, evaluarPromocion,
+  partesEnZona, payloadEditarVuelo, payloadVuelo, personaDe, precioConDescuento, puedeReintegrar,
+  validarCancelacion, validarPorcentaje, validarPromocion, validarVuelo, valoresDesdeVuelo,
 } from './rules'
 
 const H = 3_600_000
@@ -82,6 +83,22 @@ describe('validarVuelo (HU12)', () => {
     expect(validarVuelo({ ...valido, precio: '0' }).precio).toBeTruthy()
     expect(validarVuelo({ ...valido, precio: '100000001' }).precio).toMatch(/máximo/)
   })
+  it('rechaza una salida que ya pasó en hora de Colombia, aunque la fecha sea hoy', () => {
+    const ahora = Date.parse('2027-03-12T14:00:00Z') // 09:00 en Colombia
+    expect(validarVuelo({ ...valido, hora: '08:15' }, { ahora }).fecha).toMatch(/futura/)
+    expect(validarVuelo({ ...valido, hora: '10:00' }, { ahora })).toEqual({})
+  })
+  it('rechaza decimales en horas o tarifas y una primera clase inválida', () => {
+    expect(validarVuelo({ ...valido, horas: '1.5', minutos: '30' }).horas).toMatch(/enteras/)
+    expect(validarVuelo({ ...valido, precio: '250000.5' }).precio).toMatch(/entero/)
+    expect(validarVuelo({ ...valido, precio_primera: '380000.5' }).precio_primera).toMatch(/entero/)
+    expect(validarVuelo({ ...valido, precio_primera: '0' }).precio_primera).toBeTruthy()
+  })
+  it('rechaza rutas no permitidas y el cambio de nacional a internacional al editar', () => {
+    expect(validarVuelo({ ...valido, destino: 'XXX' }).destino).toMatch(/Combinación no permitida/)
+    expect(validarVuelo({ ...valido, destino: 'MAD' }, { vuelo: vuelo({ tipo: 'nacional' }) }).tipo).toMatch(/No se puede cambiar/)
+    expect(validarVuelo({ ...valido, destino: 'MAD' }, { vuelo: vuelo({ tipo: 'internacional' }) })).toEqual({})
+  })
 })
 
 describe('evaluarEdicion (HU20: no sucedido, sin tiquetes vendidos, no realizado)', () => {
@@ -96,6 +113,31 @@ describe('evaluarEdicion (HU20: no sucedido, sin tiquetes vendidos, no realizado
   it('un vuelo sucedido, realizado, cancelado o con salida_utc pasada no se puede editar', () => {
     for (const estado of ['sucedido', 'realizado', 'cancelado']) expect(evaluarEdicion(vuelo({ estado })).puede).toBe(false)
     expect(evaluarEdicion(vuelo({ salida_utc: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
+  })
+})
+
+describe('promociones (HU25)', () => {
+  it('acepta porcentajes enteros de 1 a 100', () => {
+    expect(validarPromocion('1')).toBeNull()
+    expect(validarPromocion('25')).toBeNull()
+    expect(validarPromocion('100')).toBeNull()
+  })
+  it('rechaza vacío, no entero y fuera de rango', () => {
+    expect(validarPromocion('')).toBeTruthy()
+    expect(validarPromocion('12.5')).toMatch(/entero/)
+    expect(validarPromocion('0')).toMatch(/entre 1 y 100/)
+    expect(validarPromocion('101')).toMatch(/entre 1 y 100/)
+  })
+  it('calcula el precio con descuento en COP', () => {
+    expect(precioConDescuento(200000, 25)).toBe(150000)
+    expect(precioConDescuento(400000, 100)).toBe(0)
+  })
+  it('solo promociona vuelos programados con salida futura', () => {
+    expect(evaluarPromocion(vuelo())).toEqual({ puede: true, motivo: null })
+    for (const estado of ['cancelado', 'realizado', 'sucedido']) {
+      expect(evaluarPromocion(vuelo({ estado })).puede).toBe(false)
+    }
+    expect(evaluarPromocion(vuelo({ salida_utc: new Date(Date.now() - H).toISOString() })).puede).toBe(false)
   })
 })
 

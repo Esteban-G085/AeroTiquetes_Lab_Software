@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { Button, Input, Notice, Skeleton } from '@/components/ui'
 import { PageHeader } from '@/components/layout'
 import { useAsyncData } from '@/utils/useAsyncData'
-import { asientosRapido, confirmarRapido, descargarPasabordoRapido, validarRapido } from '../api'
+import { asientosRapido, confirmarRapido, descargarPasabordoRapido, validarRapido as validarRapidoApi } from '../api'
+import { normalizarRapido, validarRapido } from '../rules'
 import FlujoCheckin from '../components/FlujoCheckin'
 import '../tiquetes.css'
 
 /** Valida el código y el documento antes de mostrar el flujo (así el visitante ve el tiquete o el error, sin pasos intermedios vacíos). */
 function Validado({ cred, onOtro }) {
-  const { status, data, error, reload } = useAsyncData(() => validarRapido(cred))
+  const { status, data, error, reload } = useAsyncData(() => validarRapidoApi(cred))
   if (status === 'loading') return <div role="status" aria-label="Buscando tu tiquete"><Skeleton height="12rem" /></div>
   if (status === 'error') {
     return (
@@ -48,11 +49,9 @@ export default function CheckinRapidoPage() {
   }
   function submit(e) {
     e.preventDefault()
-    const found = {}
-    if (!values.codigo_reserva.trim()) found.codigo_reserva = 'Escribe tu código de reserva.'
-    if (!values.documento.trim()) found.documento = 'Escribe el documento del viajero.'
+    const found = validarRapido(values)
     setErrors(found)
-    if (!Object.keys(found).length) setCred({ ...values })
+    if (!Object.keys(found).length) setCred(normalizarRapido(values))
   }
 
   return (

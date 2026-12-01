@@ -102,20 +102,28 @@ Conserva el código de reserva y la clase (asigna silla en el vuelo nuevo), anul
 Acredita `precio` pagado a la billetera del comprador, **una sola vez** por tiquete (409 la segunda). Solo tiquetes **comprados**; el front lo bloquea para reservas. Envía correo. El front marca «Reintegrado».
 
 ---
-## 6. Mensajería — B2-20  (HU32, HU33)  (`src/features/mensajeria/`)
-`MensajeOut` 🔶: `{ "id", "asunto", "contenido", "creado_en", "autor": { "nombre" }, "respuesta": { "contenido", "creada_en", "administrador": { "nombre" } } | null }`
-(se acepta `administrador` como texto, `nombre_administrador`, y `respondida_en` en lugar de `creada_en`).
+## 6. Mensajería como chat de soporte — B2-20  (HU32, HU33)  (`src/features/mensajeria/`)
+`mensaje` es la **cabecera del hilo** y `mensaje_entrada` guarda cada intervención. El cliente y el administrador pueden escribir varias veces; **solo el administrador cierra** y el cierre es definitivo (solo lectura, sin reabrir).
 
-| Método y ruta | Quién | Cuerpo | Respuesta |
+* `MotivoChat` (8 opciones, `rules.js` = backend): `consulta`, `soporte_tecnico`, `queja`, `sugerencia`, `facturacion`, `cancelacion`, `equipaje`, `otro`. Se elige al abrir el chat.
+* `ResumenChat` (`MensajeOut`, ampliado, compatible con el contrato anterior): `{ id, motivo, estado, asunto, contenido, creado_en, autor: { nombre }, respuesta, cerrado_en, ultima_entrada, total_entradas, sin_respuesta_admin }`. `respuesta` y `ultima_entrada`: `{ contenido, creada_en, administrador: { nombre } | null }`; `lado` en `ultima_entrada`: `cliente | administrador`. Se acepta `administrador` como texto, `nombre_administrador` y `respondida_en` como adaptadores.
+* `ConversacionOut` (`GET /mensajes/{id}`): `{ id, motivo, asunto, estado, creado_en, cerrado_en, autor, cerrado_por, entradas: [{ id, lado, contenido, creado_en, administrador }] }`.
+
+| Método y ruta | Quién | Cuerpo / query | Respuesta |
 |---|---|---|---|
-| ✅ `POST /mensajes` | cliente | `{ "asunto", "contenido" }` | `MensajeOut`. Visible para **todos** los administradores |
-| ✅ `GET /mensajes/mios` | cliente | — | `MensajeOut[]` propios, con su respuesta si existe |
-| ✅ `POST /admin/mensajes/{id}/respuesta` | administrador | `{ "contenido" }` | `MensajeOut`. Guarda `id_administrador` (trazabilidad, RF15) |
-| 🔜 `GET /admin/mensajes` | administrador | — | `MensajeOut[]` (todos). Hace falta para elegir a qué mensaje responder (pregunta 4) |
+| ✅ `POST /mensajes` | cliente | `{ motivo, asunto, contenido }` | `201 ResumenChat` (1 entrada del cliente). Visible para **todos** los administradores |
+| ✅ `GET /mensajes/mios` | cliente | `?motivo=&estado=` | `ResumenChat[]` propios; 404 si se pide un hilo ajeno |
+| ✅ `GET /mensajes/{id}` | cliente dueño **o administrador** | — | `ConversacionOut` con todas las entradas ordenadas; 404 si el cliente pide un hilo ajeno, 403 para `root` |
+| ✅ `POST /mensajes/{id}/entradas` | cliente | `{ contenido }` | `201 ConversacionOut`; `409 chat_cerrado` si ya está cerrado |
+| ✅ `GET /admin/mensajes` | administrador | `?motivo=&estado=&sin_responder=` | `ResumenChat[]` de todos los clientes; `sin_responder=true` deja fuera los chats con entrada de administrador o `Respuesta` heredada. La bandeja abre en «Sin responder» |
+| ✅ `POST /admin/mensajes/{id}/entradas` | administrador | `{ contenido }` | `201 ConversacionOut`; varias veces, `409 chat_cerrado` si cerrado |
+| ✅ `POST /admin/mensajes/{id}/cerrar` | administrador | — | `ConversacionOut` con `estado=cerrado`, `cerrado_en`, `cerrado_por`; `409 chat_ya_cerrado` si se repite |
+| ✅ `POST /admin/mensajes/{id}/respuesta` | administrador | `{ contenido }` | Alias heredado: **una sola** respuesta, `409 mensaje_ya_respondido` |
 
-* **Muro asíncrono**, no chat en tiempo real. El administrador **no inicia** mensajes (RF16): el front no le da formulario de mensaje nuevo.
-* Longitudes que valida el front (⚠️ provisionales, pregunta 9): `asunto` 5–120, `contenido` 10–1000, respuesta 5–1000. Errores de validación: `fields.asunto`, `fields.contenido`.
-* La bandeja completa del administrador es de la Iteración 4 (HU41, HU42): aquí solo hay una lista mínima con «Responder».
+* **Asíncrono**, no WebSocket: ambas páginas consultan cada **12 s** (`setInterval`) la lista y el hilo abierto; no hay rutas nuevas (el hilo se abre en la misma pantalla).
+* El administrador **no inicia** chats (RF16) y `root` no accede a `/admin/*`. Solo se ve la bandeja con el rol `administrador`.
+* Longitudes: `asunto` 5–120, `contenido` del primer mensaje 10–1000, cada entrada 1–1000 (el alias `/respuesta` mantiene 5–1000). Errores de validación en `fields.motivo`, `fields.asunto`, `fields.contenido`.
+* La migración `023_chat_mensajeria` migró los mensajes y respuestas anteriores como entradas (`motivo=otro`, `estado=abierto`); no se perdió historial. La `024_chat_indice_cerrado_por` añade el índice de la FK declarado en el modelo. Si un mensaje antiguo quedó sin entradas, `GET /mensajes/{id}` muestra su `contenido` original como primera entrada (`id=0`, `lado=cliente`) para que el hilo nunca aparezca vacío.
 
 ---
 ## 7. Qué cambia en lo que el front ya consumía (Sprint 2)
@@ -132,16 +140,16 @@ Verificado contra la API real (PostgreSQL, SMTP y navegador) y contra `/openapi.
 1. **Causas de cancelación.** Los códigos publicados son `clima`, `emergencia_medica`, `falla_tecnica`, `huelga`, `restriccion`, `sobreventa`; ya están en `CAUSAS_CANCELACION`. Con tiquetes vendidos `causa` es obligatoria; `motivo` es el detalle libre (máx. 300). Si se manda solo `motivo` con un código de causa, el backend lo toma como causa (compatibilidad con Sprint 2).
 2. **`GET /admin/vuelos/{id}/afectados`.** Existe (backend). Devuelve `AfectadoOut[]` con la decisión de cada tiquete.
 3. **`alternativas`.** Acepta `?tiquete_id=` (backend): con él compara con lo que pagó el tiquete; sin él usa el precio del vuelo cancelado.
-4. **`GET /admin/mensajes`.** Existe (backend), junto con `POST /admin/mensajes/{id}/respuesta`.
+4. **`GET /admin/mensajes`.** Existe (backend), con filtros `motivo`, `estado`, `sin_responder`, además de las rutas nuevas `/entradas` y `/cerrar` (ver §6).
 5. **Pasabordo del check-in rápido.** Se agregó `POST /check-in/rapido/pasabordo` `{codigo_reserva, documento}` → PDF (backend, público, solo si el check-in ya se hizo y el pasabordo está vigente). El front lo usa en `descargarPasabordoRapido`; el correo con el PDF adjunto sigue enviándose.
 6. **Formas de respuesta.** `TiqueteOut.vuelo` trae `salida_utc`, `llegada_utc` y la zona dentro de `origen`/`destino`; el front lo normaliza en `tiqueteDe` (`salida`, `llegada`, `salida_zona`, `llegada_zona`). `AsientoOut` agrega `fila`, `columna` y `seleccionable`. `VueloOut` trae `costo_efectivo`, `costo_primera_efectivo` y `promocion` (el front los usa con `utils/precio.js`). `AfectadoOut` no trae `pasabordo_id`; el pasabordo se anula con `anulado_en`.
 7. **Elegir silla dentro del check-in.** Si `asiento_id` es distinto de la silla actual **cuenta como el único cambio** (HU38) y respeta sus mismas reglas; si coincide con la actual, no consume el cambio.
 8. **Reserva sin pagar.** Puede cambiar de silla (es un tiquete activo); **no** puede hacer check-in (`tiquete_no_comprado`) ni reintegrarse.
-9. **Longitudes de mensajes.** Asunto 5–120, contenido 10–1000, respuesta 5–1000. Coinciden con el front.
+9. **Longitudes de mensajes.** Asunto 5–120, contenido inicial 10–1000, entradas del chat 1–1000 (alias heredado `/respuesta`: 5–1000). Coinciden con el front.
 10. **Ownership.** `404 tiquete_no_encontrado` (no se revela si existe).
 11. **Reubicado.** Conserva código de reserva, clase y precio; la silla vieja se libera, el pasabordo anterior se anula (`anulado_en`) y el cliente puede hacer check-in otra vez cuando abra la ventana del nuevo vuelo.
 
 **Cambio de comportamiento acordado en el plan (D7):** cancelar un vuelo ya **no reintegra solo**; cada tiquete queda `decision_cancelacion = pendiente` hasta que el administrador lo reubica o reintegra (una sola vez). El reintegro se acredita a la billetera de **quien compró** el tiquete.
 
 ## Fuera del Sprint 3 (no hay nada en el front)
-Bandeja y respuesta completa de mensajes (HU41/HU42), gestión de noticias y promociones como módulo (HU39/HU40), recomendación (HU43) y chatbot (HU44/HU45).
+Gestión de noticias y promociones como módulo (HU39/HU40), recomendación (HU43) y chatbot (HU44/HU45). La bandeja de mensajes y el hilo con cierre (antes HU41/HU42) ya están implementados en este Sprint 3 (§6).

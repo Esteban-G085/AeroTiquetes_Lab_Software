@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom'
 import { EmptyState, ErrorState } from '@/components/feedback'
 import { BackLink, PageHeader } from '@/components/layout'
 import { VueloDetalle, VueloDetalleSkeleton } from '@/components/travel'
+import PromocionPanel from '../components/PromocionPanel'
 import useVueloAdmin from '../hooks/useVueloAdmin'
 import '../vuelos.css'
 
@@ -45,6 +46,8 @@ export default function ConsultarVueloPage() {
       />
 
       <VueloDetalle vuelo={vuelo} admin />
+
+      <PromocionPanel vuelo={vuelo} onCambio={recargar} />
     </div>
   )
 }

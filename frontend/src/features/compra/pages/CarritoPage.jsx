@@ -76,7 +76,7 @@ function CarritoLleno({ onDone }) {
             {formError && <Notice tone="danger" className="mb-3">{formError}</Notice>}
 
             <dl className="co-resumen__lines">
-              <div><dt>Tiquetes</dt><dd>{cart.count}</dd></div>
+              <div><dt>Viajeros por tramo</dt><dd>{cart.count}</dd></div>
               <div>
                 <dt>Saldo disponible</dt>
                 <dd>

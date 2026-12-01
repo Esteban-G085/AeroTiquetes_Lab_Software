@@ -1,4 +1,4 @@
-import { precioEfectivo, tienePromocion } from '@/utils/precio'
+import { precioBase, precioEfectivo, tienePromocion } from '@/utils/precio'
 
 /**
  * Adaptador: vuelo de la API (snake_case) → props de <FlightCard>.
@@ -11,7 +11,7 @@ import { precioEfectivo, tienePromocion } from '@/utils/precio'
  *     salida_zona, llegada_zona  (IANA),
  *     duracion_min, precio, moneda }
  */
-export function toFlightProps(v) {
+export function toFlightProps(v, { clase = 'economica' } = {}) {
   return {
     codigo: v.codigo,
     aerolinea: v.aerolinea ?? 'AeroTiquetes',
@@ -23,8 +23,8 @@ export function toFlightProps(v) {
     llegadaZona: v.llegada_zona,
     duracionMin: v.duracion_min,
     escalas: 0, // el sistema solo maneja vuelos directos (SRS RF06)
-    precio: precioEfectivo(v),
-    precioOriginal: tienePromocion(v) ? Number(v.precio) : undefined,
+    precio: precioEfectivo(v, clase),
+    precioOriginal: tienePromocion(v, clase) ? precioBase(v, clase) : undefined,
     moneda: v.moneda ?? 'COP',
   }
 }

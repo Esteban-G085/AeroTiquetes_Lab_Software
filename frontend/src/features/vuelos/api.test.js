@@ -1,5 +1,5 @@
 import { http } from '@/services/http'
-import { crearVuelo, listarVuelos, obtenerVueloAdmin, actualizarVuelo, cancelarVuelo, listarVuelosRealizados } from './api'
+import { crearVuelo, listarVuelos, obtenerVueloAdmin, actualizarVuelo, cancelarVuelo, listarVuelosRealizados, aplicarPromocion, desactivarPromocion } from './api'
 
 let seen
 const reply = (data, status = 200) => {
@@ -9,7 +9,7 @@ const reply = (data, status = 200) => {
 describe('API de administración de vuelos (HU18, HU19)', () => {
   it('listarVuelos -> GET /admin/vuelos con los filtros usados', async () => {
     reply({ total: 1, items: [{ id: 1 }] })
-    await expect(listarVuelos({ estado: 'cancelado', origen: '', destino: '' })).resolves.toEqual({ total: 1, items: [{ id: 1 }] })
+    await expect(listarVuelos({ estado: 'cancelado', origen: '', destino: '' })).resolves.toEqual({ total: 1, pagina: 1, tamano: 50, items: [{ id: 1 }] })
     expect(seen.method).toBe('get')
     expect(seen.url).toBe('/admin/vuelos')
     expect(seen.params).toEqual({ estado: 'cancelado' })
@@ -54,10 +54,26 @@ describe('API de administración de vuelos (HU18, HU19)', () => {
     expect(r.afectados).toHaveLength(1)
   })
 
-  it('listarVuelosRealizados -> GET /admin/vuelos/realizados', async () => {
-    reply({ total: 2, items: [{ id: 9 }, { id: 10 }] })
-    await expect(listarVuelosRealizados()).resolves.toEqual({ total: 2, items: [{ id: 9 }, { id: 10 }] })
+  it('aplicarPromocion -> POST /admin/vuelos/{id}/promocion con el porcentaje', async () => {
+    reply({ id: 3, id_vuelo: 9, porcentaje: 25, activa: true }, 201)
+    await expect(aplicarPromocion(9, 25)).resolves.toMatchObject({ porcentaje: 25 })
+    expect(seen.method).toBe('post')
+    expect(seen.url).toBe('/admin/vuelos/9/promocion')
+    expect(JSON.parse(seen.data)).toEqual({ porcentaje: 25 })
+  })
+
+  it('desactivarPromocion -> DELETE /admin/vuelos/{id}/promocion', async () => {
+    reply(null, 204)
+    await desactivarPromocion(9)
+    expect(seen.method).toBe('delete')
+    expect(seen.url).toBe('/admin/vuelos/9/promocion')
+  })
+
+  it('listarVuelosRealizados -> GET /admin/vuelos/realizados con la página pedida', async () => {
+    reply({ total: 2, pagina: 2, tamano: 50, items: [{ id: 9 }, { id: 10 }] })
+    await expect(listarVuelosRealizados({ pagina: 2 })).resolves.toEqual({ total: 2, pagina: 2, tamano: 50, items: [{ id: 9 }, { id: 10 }] })
     expect(seen.method).toBe('get')
     expect(seen.url).toBe('/admin/vuelos/realizados')
+    expect(seen.params).toEqual({ pagina: 2 })
   })
 })

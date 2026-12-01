@@ -5,7 +5,7 @@ import { TZ_COLOMBIA, clasificarVuelo, getCiudad } from '@/domain/ciudades'
 import { CAPACIDAD_POR_TIPO, TIPO_LABEL } from '@/domain/estados'
 import { ciudadesDeColombia, gruposDeCiudades } from '@/utils/ciudadesOpciones'
 import { formatDateTime, formatDuration, formatPrice, timeToMinutes, todayISO } from '@/utils/format'
-import { duracionDe, evaluarEdicion, fechaHoraColombia, payloadEditarVuelo, valoresDesdeVuelo } from '../rules'
+import { REQUIRED, duracionDe, evaluarEdicion, fechaHoraColombia, payloadEditarVuelo, validarVuelo, valoresDesdeVuelo } from '../rules'
 
 // Estas dos funciones las exportaba este archivo y las pruebas/consumidores las siguen importando de aquí.
 // La implementación única vive en `rules.js` (misma fecha/hora y mismo cuerpo de PUT que el resto del front).
@@ -34,32 +34,22 @@ function salidaISO(fecha, hora) {
   return Number.isNaN(salida.getTime()) ? null : salida.toISOString()
 }
 
-function validar(f, esEdicion = false) {
+/** Una sola validación (rules.js), con las claves del formulario traducidas a las del contrato. */
+function validar(f, vuelo) {
+  const problemas = validarVuelo(
+    { ...f, precio: f.costo, precio_primera: f.costoPrimera },
+    { vuelo },
+  )
   const errores = {}
-  if (!f.origen) errores.origen = 'Selecciona la ciudad de origen.'
-  if (!f.destino) errores.destino = 'Selecciona la ciudad de destino.'
-  else if (f.origen && f.origen === f.destino) errores.destino = 'El destino debe ser distinto del origen.'
-
-  if (!f.fecha) errores.fecha = 'Indica la fecha de salida.'
-  // En edición solo se bloquea fecha pasada si el vuelo ya sucedió; el backend valida el resto.
-  else if (!esEdicion && f.fecha < todayISO()) errores.fecha = 'La fecha no puede ser anterior a hoy.'
-
-  if (timeToMinutes(f.hora) === null) errores.hora = 'Indica una hora válida.'
-  if (duracionDe(f.horas, f.minutos) <= 0) errores.horas = 'La duración debe ser mayor que cero.'
-
-  const costo = Number(f.costo)
-  if (!f.costo || !Number.isFinite(costo) || costo <= 0) errores.costo = 'El costo por persona debe ser mayor que cero.'
-
-  const costoPrimera = Number(f.costoPrimera)
-  if (f.costoPrimera && (!Number.isFinite(costoPrimera) || costoPrimera <= 0)) {
-    errores.costoPrimera = 'El costo de primera clase debe ser mayor que cero.'
+  const equivalencia = { duracion_min: 'horas', precio: 'costo', precio_primera: 'costoPrimera' }
+  for (const [campo, mensaje] of Object.entries(problemas)) {
+    if (campo === 'tipo') continue // se muestra como aviso general
+    // Mensaje propio del formulario para el costo vacío (las reglas son compartidas y genéricas).
+    errores[equivalencia[campo] ?? campo] = campo === 'precio' && mensaje === REQUIRED
+      ? 'El costo por persona debe ser mayor que cero.'
+      : mensaje
   }
-
-  // RF04–RF06: nacional entre capitales; internacional solo con una ciudad autorizada y una del exterior.
-  if (f.origen && f.destino && f.origen !== f.destino && !errores.destino && clasificarVuelo(f.origen, f.destino) === null) {
-    errores.destino = 'Combinación no permitida: un vuelo internacional solo une una ciudad autorizada de Colombia (Pereira, Bogotá, Medellín, Cali o Cartagena) con una ciudad del exterior.'
-  }
-  return errores
+  return { errores, general: problemas.tipo ?? '' }
 }
 
 /**
@@ -93,10 +83,10 @@ export default function VueloForm({ ciudades = [], vuelo, onGuardar }) {
   async function enviar(e) {
     e.preventDefault()
     if (bloqueado) return
-    const problemas = validar(f, esEdicion)
+    const { errores: problemas, general: problemaGeneral } = validar(f, esEdicion ? vuelo : null)
     setErrores(problemas)
-    setErrorGeneral('')
-    if (Object.keys(problemas).length > 0) return
+    setErrorGeneral(problemaGeneral)
+    if (Object.keys(problemas).length > 0 || problemaGeneral) return
 
     setEnviando(true)
     try {
@@ -129,7 +119,7 @@ export default function VueloForm({ ciudades = [], vuelo, onGuardar }) {
         <Input label="Hora de salida (Colombia)" type="time" value={f.hora} onChange={set('hora')} error={errores.hora} disabled={bloqueado} />
 
         <Input label="Duración (horas)" type="number" min="0" max="23" value={f.horas} onChange={set('horas')} error={errores.horas} disabled={bloqueado} />
-        <Input label="Duración (minutos)" type="number" min="0" max="59" step="5" value={f.minutos} onChange={set('minutos')} disabled={bloqueado} />
+        <Input label="Duración (minutos)" type="number" min="0" max="59" step="5" value={f.minutos} onChange={set('minutos')} error={errores.minutos} disabled={bloqueado} />
 
         <Input label="Costo por persona (COP)" type="number" min="1" step="1000" value={f.costo} onChange={set('costo')} error={errores.costo} disabled={bloqueado} />
         <Input label="Costo primera clase (COP)" type="number" min="1" step="1000" value={f.costoPrimera} onChange={set('costoPrimera')} error={errores.costoPrimera} disabled={bloqueado} />

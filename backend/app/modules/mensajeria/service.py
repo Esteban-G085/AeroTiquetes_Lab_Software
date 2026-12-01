@@ -1,15 +1,26 @@
 """
-Logica de Mensajeria (HU32, HU33; D9). El cliente publica mensajes y consulta los suyos con la respuesta; los
-administradores ven todos los mensajes y responden. Una respuesta por mensaje (la gestion completa de
-respuestas es de la Iteracion 4, HU41/HU42).
+Lógica de Mensajería (HU32, HU33). `mensaje` es el hilo y `mensaje_entrada` cada intervención;
+el cliente y el administrador pueden escribir varias veces hasta que el administrador cierra el chat.
+`respuesta` y `MensajeOut.respuesta` se mantienen como contrato heredado.
 """
+from datetime import datetime, timezone
+
 from fastapi import status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.modules.mensajeria.schemas import MensajeOut, Persona, RespuestaOut
-from app.modules.noticias.models import Mensaje, Respuesta
+from app.modules.mensajeria.schemas import (
+    ConversacionOut,
+    EntradaOut,
+    EstadoChat,
+    LadoEntrada,
+    MensajeOut,
+    MotivoChat,
+    Persona,
+    RespuestaOut,
+)
+from app.modules.noticias.models import Mensaje, MensajeEntrada, Respuesta
 from app.modules.usuarios.models import Administrador, Usuario
 
 
@@ -22,72 +33,230 @@ def _nombre(usuario: Usuario | None, administrador: Administrador | None = None)
     return nombre or usuario.usuario or "Usuario"
 
 
-def _armar(db: Session, mensajes: list[Mensaje]) -> list[MensajeOut]:
-    if not mensajes:
-        return []
-    ids = [m.id for m in mensajes]
-    respuestas: dict[int, Respuesta] = {}
-    for r in db.scalars(select(Respuesta).where(Respuesta.id_mensaje.in_(ids)).order_by(Respuesta.id)):
-        respuestas.setdefault(r.id_mensaje, r)  # la primera es la oficial
-    usuarios_ids = {m.id_cliente for m in mensajes} | {r.id_administrador for r in respuestas.values() if r.id_administrador}
-    usuarios = {u.id: u for u in db.scalars(select(Usuario).where(Usuario.id.in_(usuarios_ids)))}
-    admins = {a.id: a for a in db.scalars(select(Administrador).where(Administrador.id.in_(usuarios_ids)))}
+def _personas(db: Session, ids: set[int]) -> tuple[dict[int, Usuario], dict[int, Administrador]]:
+    if not ids:
+        return {}, {}
+    usuarios = {u.id: u for u in db.scalars(select(Usuario).where(Usuario.id.in_(ids)))}
+    admins = {a.id: a for a in db.scalars(select(Administrador).where(Administrador.id.in_(ids)))}
+    return usuarios, admins
 
+
+def _nombre_de(usuarios: dict[int, Usuario], admins: dict[int, Administrador], id_usuario: int | None) -> str | None:
+    if id_usuario is None:
+        return None
+    return _nombre(usuarios.get(id_usuario), admins.get(id_usuario))
+
+
+def _entradas_de(db: Session, ids: list[int]) -> dict[int, list[MensajeEntrada]]:
+    if not ids:
+        return {}
+    filas = list(
+        db.scalars(
+            select(MensajeEntrada)
+            .where(MensajeEntrada.id_mensaje.in_(ids))
+            .order_by(MensajeEntrada.creado_en, MensajeEntrada.id)
+        )
+    )
+    salida: dict[int, list[MensajeEntrada]] = {}
+    for entrada in filas:
+        salida.setdefault(entrada.id_mensaje, []).append(entrada)
+    return salida
+
+
+def _salida_entradas(
+    entradas: list[MensajeEntrada], usuarios: dict[int, Usuario], admins: dict[int, Administrador]
+) -> list[EntradaOut]:
     salida = []
-    for m in mensajes:
-        r = respuestas.get(m.id)
-        respuesta = None
-        if r is not None:
-            nombre = _nombre(usuarios.get(r.id_administrador), admins.get(r.id_administrador)) if r.id_administrador else None
-            respuesta = RespuestaOut(
-                contenido=r.contenido, creada_en=r.creada_en, administrador=Persona(nombre=nombre) if nombre else None
-            )
+    for e in entradas:
+        nombre = _nombre_de(usuarios, admins, e.id_administrador) if e.lado == LadoEntrada.ADMINISTRADOR else None
         salida.append(
-            MensajeOut(
-                id=m.id, asunto=m.asunto, contenido=m.contenido, creado_en=m.creado_en,
-                autor=Persona(nombre=_nombre(usuarios.get(m.id_cliente)) or "Cliente"), respuesta=respuesta,
+            EntradaOut(
+                id=e.id, lado=e.lado, contenido=e.contenido, creado_en=e.creado_en,
+                administrador=Persona(nombre=nombre) if nombre else None,
             )
         )
     return salida
 
 
-def publicar(db: Session, id_cliente: int, asunto: str, contenido: str) -> MensajeOut:
-    """HU32: el mensaje queda visible para todos los administradores."""
-    mensaje = Mensaje(id_cliente=id_cliente, asunto=asunto, contenido=contenido)
+def _armar(db: Session, mensajes: list[Mensaje]) -> list[MensajeOut]:
+    """Vista heredada de cada hilo: conserva `respuesta` y añade datos del chat."""
+    if not mensajes:
+        return []
+    ids = [m.id for m in mensajes]
+    por_mensaje = _entradas_de(db, ids)
+    ids_personas = {m.id_cliente for m in mensajes}
+    for filas in por_mensaje.values():
+        ids_personas.update(e.id_administrador for e in filas if e.id_administrador)
+    usuarios, admins = _personas(db, ids_personas)
+
+    # Mensajes creados antes de la migración 023 que aún no tengan entradas migradas.
+    legado: dict[int, Respuesta] = {}
+    for r in db.scalars(select(Respuesta).where(Respuesta.id_mensaje.in_(ids)).order_by(Respuesta.id)):
+        legado.setdefault(r.id_mensaje, r)
+        if r.id_administrador:
+            ids_personas.add(r.id_administrador)
+    if ids_personas - usuarios.keys() - admins.keys():
+        usuarios, admins = _personas(db, ids_personas)
+
+    salida = []
+    for m in mensajes:
+        entradas = por_mensaje.get(m.id, [])
+        outs = _salida_entradas(entradas, usuarios, admins)
+        entrada_admin = next((o for o in outs if o.lado == LadoEntrada.ADMINISTRADOR), None)
+        primera_admin = (
+            RespuestaOut(
+                contenido=entrada_admin.contenido, creada_en=entrada_admin.creado_en,
+                administrador=entrada_admin.administrador,
+            )
+            if entrada_admin is not None else None
+        )
+        if primera_admin is None and m.id in legado:
+            r = legado[m.id]
+            nombre = _nombre_de(usuarios, admins, r.id_administrador)
+            primera_admin = RespuestaOut(
+                contenido=r.contenido, creada_en=r.creada_en,
+                administrador=Persona(nombre=nombre) if nombre else None,
+            )
+        salida.append(
+            MensajeOut(
+                id=m.id, motivo=m.motivo, asunto=m.asunto, contenido=m.contenido, creado_en=m.creado_en,
+                autor=Persona(nombre=_nombre(usuarios.get(m.id_cliente)) or "Cliente"),
+                respuesta=primera_admin, estado=m.estado, cerrado_en=m.cerrado_en,
+                ultima_entrada=outs[-1] if outs else None, total_entradas=len(outs),
+                sin_respuesta_admin=primera_admin is None,
+            )
+        )
+    return salida
+
+
+def publicar(db: Session, id_cliente: int, asunto: str, contenido: str, motivo: MotivoChat = MotivoChat.OTRO) -> MensajeOut:
+    """HU32: abre un hilo visible para todos los administradores, con la primera entrada del cliente."""
+    mensaje = Mensaje(id_cliente=id_cliente, motivo=motivo, asunto=asunto, contenido=contenido, estado=EstadoChat.ABIERTO)
     db.add(mensaje)
+    db.flush()
+    db.add(MensajeEntrada(id_mensaje=mensaje.id, lado=LadoEntrada.CLIENTE, contenido=contenido))
     db.commit()
     db.refresh(mensaje)
     return _armar(db, [mensaje])[0]
 
 
-def mis_mensajes(db: Session, id_cliente: int) -> list[MensajeOut]:
-    """HU33: solo los propios, el mas reciente primero, con su respuesta si existe."""
-    mensajes = list(
-        db.scalars(select(Mensaje).where(Mensaje.id_cliente == id_cliente).order_by(Mensaje.creado_en.desc(), Mensaje.id.desc()))
-    )
-    return _armar(db, mensajes)
+def _filtrar(consulta, motivo: MotivoChat | None, estado: EstadoChat | None):
+    if motivo is not None:
+        consulta = consulta.where(Mensaje.motivo == motivo)
+    if estado is not None:
+        consulta = consulta.where(Mensaje.estado == estado)
+    return consulta
 
 
-def todos_los_mensajes(db: Session, sin_responder: bool = False) -> list[MensajeOut]:
-    """Lista minima para administradores (D9): todos los mensajes, el mas reciente primero."""
-    consulta = select(Mensaje).order_by(Mensaje.creado_en.desc(), Mensaje.id.desc())
-    if sin_responder:
-        consulta = consulta.where(~select(Respuesta.id).where(Respuesta.id_mensaje == Mensaje.id).exists())
+def mis_mensajes(
+    db: Session, id_cliente: int, motivo: MotivoChat | None = None, estado: EstadoChat | None = None
+) -> list[MensajeOut]:
+    consulta = _filtrar(select(Mensaje).where(Mensaje.id_cliente == id_cliente), motivo, estado)
+    consulta = consulta.order_by(Mensaje.creado_en.desc(), Mensaje.id.desc())
     return _armar(db, list(db.scalars(consulta)))
 
 
+def todos_los_mensajes(
+    db: Session, sin_responder: bool = False, motivo: MotivoChat | None = None, estado: EstadoChat | None = None
+) -> list[MensajeOut]:
+    consulta = _filtrar(select(Mensaje), motivo, estado)
+    if sin_responder:
+        # Un chat ya respondido tiene una entrada de administrador o, en el contrato heredado,
+        # una fila en `respuesta`. Cualquiera de las dos lo saca de «Sin responder».
+        consulta = consulta.where(
+            ~select(MensajeEntrada.id)
+            .where(MensajeEntrada.id_mensaje == Mensaje.id, MensajeEntrada.lado == LadoEntrada.ADMINISTRADOR)
+            .exists(),
+            ~select(Respuesta.id).where(Respuesta.id_mensaje == Mensaje.id).exists(),
+        )
+    consulta = consulta.order_by(Mensaje.creado_en.desc(), Mensaje.id.desc())
+    return _armar(db, list(db.scalars(consulta)))
+
+
+def conversacion(db: Session, id_mensaje: int, id_cliente: int | None = None) -> ConversacionOut:
+    """Hilo completo. Si lo pide un cliente, solo puede ver el suyo."""
+    mensaje = db.get(Mensaje, id_mensaje)
+    if mensaje is None or (id_cliente is not None and mensaje.id_cliente != id_cliente):
+        raise AppError("El chat no existe.", status_code=status.HTTP_404_NOT_FOUND, code="mensaje_no_encontrado")
+    filas = _entradas_de(db, [mensaje.id]).get(mensaje.id, [])
+    ids = {mensaje.id_cliente, mensaje.cerrado_por}
+    ids.update(e.id_administrador for e in filas if e.id_administrador)
+    usuarios, admins = _personas(db, ids - {None})
+    if filas:
+        entradas = _salida_entradas(filas, usuarios, admins)
+    else:
+        # Mensajes anteriores al chat: el contenido vive solo en `mensaje`.
+        entradas = [EntradaOut(
+            id=0, lado=LadoEntrada.CLIENTE, contenido=mensaje.contenido, creado_en=mensaje.creado_en, administrador=None,
+        )]
+    return ConversacionOut(
+        id=mensaje.id, motivo=mensaje.motivo, asunto=mensaje.asunto, estado=mensaje.estado,
+        creado_en=mensaje.creado_en, cerrado_en=mensaje.cerrado_en,
+        autor=Persona(nombre=_nombre(usuarios.get(mensaje.id_cliente)) or "Cliente"),
+        cerrado_por=(
+            Persona(nombre=nombre) if (nombre := _nombre_de(usuarios, admins, mensaje.cerrado_por)) else None
+        ),
+        entradas=entradas,
+    )
+
+
+def _agregar(db: Session, mensaje: Mensaje, lado: LadoEntrada, id_actor: int, contenido: str) -> None:
+    if mensaje.estado == EstadoChat.CERRADO:
+        raise AppError("Este chat está cerrado.", status_code=status.HTTP_409_CONFLICT, code="chat_cerrado")
+    db.add(
+        MensajeEntrada(
+            id_mensaje=mensaje.id, lado=lado, contenido=contenido,
+            id_administrador=id_actor if lado == LadoEntrada.ADMINISTRADOR else None,
+        )
+    )
+    db.commit()
+
+
+def agregar_entrada_cliente(db: Session, id_mensaje: int, id_cliente: int, contenido: str) -> ConversacionOut:
+    mensaje = db.get(Mensaje, id_mensaje, with_for_update=True)
+    if mensaje is None or mensaje.id_cliente != id_cliente:
+        raise AppError("El chat no existe.", status_code=status.HTTP_404_NOT_FOUND, code="mensaje_no_encontrado")
+    _agregar(db, mensaje, LadoEntrada.CLIENTE, id_cliente, contenido)
+    return conversacion(db, id_mensaje)
+
+
+def agregar_entrada_admin(db: Session, id_mensaje: int, id_admin: int, contenido: str) -> ConversacionOut:
+    mensaje = db.get(Mensaje, id_mensaje, with_for_update=True)
+    if mensaje is None:
+        raise AppError("El chat no existe.", status_code=status.HTTP_404_NOT_FOUND, code="mensaje_no_encontrado")
+    _agregar(db, mensaje, LadoEntrada.ADMINISTRADOR, id_admin, contenido)
+    return conversacion(db, id_mensaje)
+
+
 def responder(db: Session, id_mensaje: int, id_administrador: int, contenido: str) -> MensajeOut:
-    """D9: respuesta minima del administrador, guardada con su `id_administrador` (trazabilidad, RF15)."""
-    mensaje = db.get(Mensaje, id_mensaje, with_for_update=True)  # serializa dos respuestas simultaneas
+    """Contrato heredado: una sola respuesta; las nuevas entradas van por `/entradas`."""
+    mensaje = db.get(Mensaje, id_mensaje, with_for_update=True)
     if mensaje is None:
         raise AppError("El mensaje no existe.", status_code=status.HTTP_404_NOT_FOUND, code="mensaje_no_encontrado")
-    ya = db.scalar(select(Respuesta.id).where(Respuesta.id_mensaje == id_mensaje))
+    ya = db.scalar(
+        select(MensajeEntrada.id).where(
+            MensajeEntrada.id_mensaje == id_mensaje, MensajeEntrada.lado == LadoEntrada.ADMINISTRADOR
+        )
+    ) or db.scalar(select(Respuesta.id).where(Respuesta.id_mensaje == id_mensaje))
     if ya is not None:
         db.rollback()
         raise AppError(
             "Este mensaje ya fue respondido por otro administrador.", status_code=status.HTTP_409_CONFLICT,
             code="mensaje_ya_respondido",
         )
-    db.add(Respuesta(id_mensaje=id_mensaje, id_administrador=id_administrador, contenido=contenido))
-    db.commit()
+    _agregar(db, mensaje, LadoEntrada.ADMINISTRADOR, id_administrador, contenido)
     return _armar(db, [db.get(Mensaje, id_mensaje)])[0]
+
+
+def cerrar(db: Session, id_mensaje: int, id_admin: int) -> ConversacionOut:
+    """El administrador cierra el chat en cualquier momento; queda en solo lectura sin reabrir."""
+    mensaje = db.get(Mensaje, id_mensaje, with_for_update=True)
+    if mensaje is None:
+        raise AppError("El chat no existe.", status_code=status.HTTP_404_NOT_FOUND, code="mensaje_no_encontrado")
+    if mensaje.estado == EstadoChat.CERRADO:
+        raise AppError("Este chat ya está cerrado.", status_code=status.HTTP_409_CONFLICT, code="chat_ya_cerrado")
+    mensaje.estado = EstadoChat.CERRADO
+    mensaje.cerrado_en = datetime.now(timezone.utc)
+    mensaje.cerrado_por = id_admin
+    db.commit()
+    return conversacion(db, id_mensaje)

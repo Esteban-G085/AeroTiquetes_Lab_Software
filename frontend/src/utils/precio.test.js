@@ -31,7 +31,32 @@ describe('precio por clase (integración B1)', () => {
     expect(tienePromocion(v, 'primera')).toBe(true)
     expect(porcentajeDescuento(v, 'primera')).toBe(25)
   })
-  it('sin tarifa de primera cae a la económica', () => {
-    expect(precioEfectivo({ precio: 100, precio_efectivo: 80 }, 'primera')).toBe(80)
+  it('sin tarifa de primera cae a la BASE de primera, nunca a la efectiva de económica', () => {
+    expect(precioEfectivo({ precio: 100, precio_efectivo: 80 }, 'primera')).toBe(100)
+  })
+})
+
+describe('contrato canónico del backend (HU25)', () => {
+  const v = {
+    costo: 200000, costo_primera: 400000,
+    costo_efectivo: 150000, costo_primera_efectivo: 300000,
+    promocion: { porcentaje: 25 },
+  }
+  it('usa costo_efectivo y costo_primera_efectivo antes que los alias precio_*', () => {
+    expect(precioEfectivo(v)).toBe(150000)
+    expect(precioEfectivo(v, 'primera')).toBe(300000)
+    expect(precioEfectivo({ ...v, precio_efectivo: 999, precio_primera_efectivo: 999 })).toBe(150000)
+  })
+  it('detecta la promoción y prefiere el porcentaje del backend', () => {
+    expect(tienePromocion(v)).toBe(true)
+    expect(tienePromocion(v, 'primera')).toBe(true)
+    expect(porcentajeDescuento(v)).toBe(25)
+    expect(porcentajeDescuento(v, 'primera')).toBe(25)
+  })
+  it('sin promoción el efectivo canónico sigue siendo la tarifa base', () => {
+    const sinPromo = { costo: 250000, costo_primera: 500000, costo_efectivo: 250000, costo_primera_efectivo: 500000, promocion: null }
+    expect(tienePromocion(sinPromo)).toBe(false)
+    expect(porcentajeDescuento(sinPromo)).toBe(0)
+    expect(precioEfectivo(sinPromo, 'primera')).toBe(500000)
   })
 })

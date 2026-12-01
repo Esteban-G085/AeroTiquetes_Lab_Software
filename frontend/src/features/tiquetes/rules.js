@@ -4,6 +4,33 @@ export const VENTANA_ABRE_H = 24      // el check-in se habilita 24 h antes de `
 export const VENTANA_CIERRA_MIN = 60  // …y se cierra 1 h antes
 export const CAMBIOS_SILLA_MAX = 1    // un solo cambio por tiquete, antes del check-in (D4)
 
+const CODIGO_MIN = 4                  // RapidoIn del backend
+const CODIGO_MAX = 20
+const DOCUMENTO_MIN = 3
+const DOCUMENTO_MAX = 40
+
+/** Igual que el backend (HU35): el código ignora espacios; el documento ignora espacios, puntos y guiones. */
+export const normalizarRapido = ({ codigo_reserva, documento }) => ({
+  codigo_reserva: String(codigo_reserva ?? '').replace(/\s/g, '').toUpperCase(),
+  documento: String(documento ?? '').replace(/[\s.-]/g, '').toUpperCase(),
+})
+
+/** Credenciales del check-in rápido: ambas obligatorias y con las longitudes de RapidoIn. */
+export function validarRapido(values = {}) {
+  const errores = {}
+  const codigo = String(values.codigo_reserva ?? '').trim()
+  const documento = String(values.documento ?? '').trim()
+  if (!codigo) errores.codigo_reserva = 'Escribe tu código de reserva.'
+  else if (codigo.length < CODIGO_MIN || codigo.length > CODIGO_MAX) {
+    errores.codigo_reserva = `El código debe tener entre ${CODIGO_MIN} y ${CODIGO_MAX} caracteres.`
+  }
+  if (!documento) errores.documento = 'Escribe el documento del viajero.'
+  else if (documento.length < DOCUMENTO_MIN || documento.length > DOCUMENTO_MAX) {
+    errores.documento = `El documento debe tener entre ${DOCUMENTO_MIN} y ${DOCUMENTO_MAX} caracteres.`
+  }
+  return errores
+}
+
 /** Columnas del avión: 3 + pasillo + 3 (A–C | D–F). Las sillas son texto, p. ej. `12A` (fila 12, columna A). */
 export const LETRAS = Object.freeze(['A', 'B', 'C', 'D', 'E', 'F'])
 export const COLUMNAS = LETRAS.length

@@ -21,7 +21,7 @@ export default function BuscadorPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { ciudades, status: ciudadesStatus } = useCiudades()
 
-  const [resultado, setResultado] = useState({ status: 'loading', vuelos: [], error: null })
+  const [resultado, setResultado] = useState({ status: 'loading', vuelos: [], total: 0, pagina: 1, tamano: 50, error: null })
   const [huboBusqueda, setHuboBusqueda] = useState(false)
   const [intento, setIntento] = useState(0)
 
@@ -33,9 +33,9 @@ export default function BuscadorPage() {
     const filtros = filtrosDeLaUrl(new URLSearchParams(clave))
     setResultado((r) => ({ ...r, status: 'loading', error: null }))
     buscarVuelos(filtros)
-      .then(({ items }) => {
+      .then(({ items, total, pagina, tamano }) => {
         if (!vivo) return
-        setResultado({ status: 'ready', vuelos: items, error: null })
+        setResultado({ status: 'ready', vuelos: items, total, pagina, tamano, error: null })
         setHuboBusqueda(true)
       })
       .catch((error) => { if (vivo) setResultado({ status: 'error', vuelos: [], error }) })
@@ -46,8 +46,10 @@ export default function BuscadorPage() {
     const limpio = sinVaciar(filtros)
     const siguiente = new URLSearchParams(limpio).toString()
     if (siguiente === clave) setIntento((n) => n + 1) // mismos criterios: reintentar la búsqueda
-    else setSearchParams(limpio)
+    else setSearchParams(limpio) // cambiar de criterios vuelve a la página 1
   }
+
+  const irAPagina = (n) => setSearchParams({ ...filtrosDeLaUrl(searchParams), pagina: String(n) })
 
   return (
     <div className="bu-page">
@@ -83,6 +85,10 @@ export default function BuscadorPage() {
         {resultado.status === 'ready' && (
           <FlightResults
             vuelos={resultado.vuelos}
+            total={resultado.total}
+            pagina={resultado.pagina}
+            tamano={resultado.tamano}
+            onPagina={irAPagina}
             clase={filtrosDeLaUrl(searchParams).clase}
             huboBusqueda={huboBusqueda}
           />

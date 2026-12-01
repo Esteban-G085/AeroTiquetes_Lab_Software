@@ -15,7 +15,9 @@ export default function HistorialCard({ kind, item, now, onCancelar, onPagar, on
   // Una reserva "activa" cuyo plazo ya pasó se muestra como vencida aunque el servidor aún no la haya liberado
   const estadoKey = !esCompra && item.estado === 'activa' && restante <= 0 ? 'vencida' : item.estado
   const estado = (esCompra ? ESTADOS_COMPRA : ESTADOS_RESERVA)[estadoKey] ?? { tone: 'neutral', label: item.estado }
-  const activa = esCompra ? item.estado === 'confirmada' : estadoKey === 'activa'
+  const activa = esCompra
+    ? ['confirmada', 'pagada', 'parcialmente_cancelada'].includes(item.estado)
+    : estadoKey === 'activa'
   // D12: una vez hecho el check-in el cliente ya no puede cancelar la compra (solo el administrador cancela el vuelo)
   const conCheckin = esCompra && item.tiquetes.some((t) => t.checkin_en)
   const cancelable = esCompra ? !conCheckin && (item.puede_cancelar ?? puedeCancelarCompra(item.vuelo.salida, now)) : restante > 0

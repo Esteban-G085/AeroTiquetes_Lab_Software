@@ -28,5 +28,7 @@ export function useAsyncData(fetcher) {
     return () => { alive.current = false }
   }, [load])
 
-  return { ...state, reload: load, refresh: () => load({ silent: true }) }
+  const refresh = useCallback(() => load({ silent: true }), [load])
+
+  return { ...state, reload: load, refresh }
 }

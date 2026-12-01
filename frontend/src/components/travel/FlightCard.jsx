@@ -1,5 +1,5 @@
 import { Icon } from '@/components/ui'
-import { dayOffset, formatDay, formatDuration, formatPrice, formatTime, minutesBetween } from '@/utils/format'
+import { dayOffset, formatDay, formatDuration, formatPrice, formatTime, formatZone, minutesBetween } from '@/utils/format'
 
 /**
  * Tarjeta de vuelo para listas de resultados y comparación. SOLO presenta: no busca, no compra y no
@@ -23,6 +23,10 @@ export default function FlightCard({
   const minutos = duracionMin ?? minutesBetween(salida, llegada)
   const dias = dayOffset(salida, salidaZona, llegada, llegadaZona)
   const escalasTxt = escalas === 0 ? 'Directo' : `${escalas} escala${escalas > 1 ? 's' : ''}`
+  const sufijoZona = (iso, zona) => {
+    const sigla = formatZone(iso, zona)
+    return sigla ? ` ${sigla}` : ''
+  }
 
   return (
     <article className="at-flight" aria-label={`Vuelo ${codigo}: ${origen.ciudad} a ${destino.ciudad}`}>
@@ -36,7 +40,7 @@ export default function FlightCard({
 
         <div className="at-flight__route">
           <div className="at-flight__stop">
-            <time className="at-flight__time" dateTime={salida}>{formatTime(salida, salidaZona)}</time>
+            <time className="at-flight__time" dateTime={salida}>{formatTime(salida, salidaZona)}{sufijoZona(salida, salidaZona)}</time>
             <span className="at-flight__city">{origen.ciudad}{origen.codigo && <span className="at-flight__iata at-mono"> {origen.codigo}</span>}</span>
             <span className="at-flight__day">{formatDay(salida, salidaZona)}</span>
           </div>
@@ -49,7 +53,7 @@ export default function FlightCard({
 
           <div className="at-flight__stop at-flight__stop--end">
             <time className="at-flight__time" dateTime={llegada}>
-              {formatTime(llegada, llegadaZona)}
+              {formatTime(llegada, llegadaZona)}{sufijoZona(llegada, llegadaZona)}
               {dias > 0 && <sup className="at-flight__plus" title="Llegada al día siguiente">+{dias}</sup>}
             </time>
             <span className="at-flight__city">{destino.ciudad}{destino.codigo && <span className="at-flight__iata at-mono"> {destino.codigo}</span>}</span>
