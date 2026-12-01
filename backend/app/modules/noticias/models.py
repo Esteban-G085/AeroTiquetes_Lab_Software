@@ -3,8 +3,8 @@ Modelos de Noticias y suscripcion (Sprint 2, B2-11).
 
     noticia      se crea sola al programar un vuelo (HU11)
     suscripcion  un cliente recibe por correo las noticias nuevas; se cancela cuando quiera
-    mensaje      cliente -> administrador   (SOLO LA TABLA: se usa en las Iteraciones 3 y 4)
-    respuesta    administrador -> cliente   (SOLO LA TABLA: se usa en las Iteraciones 4)
+    mensaje      cliente -> administrador   (Sprint 3, HU32: tabla canónica en `modules.mensajeria`)
+    respuesta    administrador -> cliente   (Sprint 3, HU33: tabla canónica en `modules.mensajeria`)
 
 Decisiones:
 
@@ -16,9 +16,10 @@ Decisiones:
 * Una suscripcion por cliente (`id_cliente` unico). Cancelar la deja `activa = False`; volver a
   suscribirse la reactiva con un token nuevo. `token_cancelacion` viaja en el enlace de cada correo.
 """
+import enum
 from datetime import datetime
 
-from sqlalchemy import Boolean, ForeignKey, String, Text, false, func
+from sqlalchemy import Boolean, Enum as SAEnum, ForeignKey, Index, String, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -27,8 +28,14 @@ from app.modules.usuarios import models as _usuarios_models  # noqa: F401  (FK a
 from app.modules.vuelos.models import Vuelo
 
 
+def _valores_enum(enum_clase: type[enum.Enum]) -> list[str]:
+    """Guarda los `value` (minúsculas), no los nombres: coincide con los tipos creados en Alembic."""
+    return [miembro.value for miembro in enum_clase]
+
+
 class Noticia(Base):
     __tablename__ = "noticia"
+    __table_args__ = (Index("ix_noticia_publicada_eliminada", "publicada_en", "eliminada_en"),)  # Sprint 4
 
     id: Mapped[int] = mapped_column(primary_key=True)
     id_vuelo: Mapped[int | None] = mapped_column(
@@ -45,6 +52,15 @@ class Noticia(Base):
     # Borrado logico (DELETE /admin/noticias/{id}): la fila se conserva para que
     # `publicar_noticias_faltantes` no vuelva a publicar la noticia del vuelo.
     eliminada_en: Mapped[datetime | None] = mapped_column(FechaUTC, nullable=True, index=True)
+    # Auditoria (Sprint 4, HU39 / D2). NULL si el administrador se elimina o si la noticia es automatica
+    # y su vuelo no tiene administrador.
+    creado_por: Mapped[int | None] = mapped_column(
+        ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    actualizado_en: Mapped[datetime | None] = mapped_column(FechaUTC, nullable=True)
+    actualizado_por: Mapped[int | None] = mapped_column(
+        ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     @property
     def vuelo_id(self) -> int | None:
@@ -67,14 +83,69 @@ class Suscripcion(Base):
     cancelada_en: Mapped[datetime | None] = mapped_column(FechaUTC, nullable=True)
 
 
+class MotivoChat(str, enum.Enum):
+    """Motivos predefinidos que el cliente elige al abrir un chat (HU32)."""
+
+    CONSULTA = "consulta"
+    SOPORTE_TECNICO = "soporte_tecnico"
+    QUEJA = "queja"
+    SUGERENCIA = "sugerencia"
+    FACTURACION = "facturacion"
+    CANCELACION = "cancelacion"
+    EQUIPAJE = "equipaje"
+    OTRO = "otro"
+
+
+class EstadoChat(str, enum.Enum):
+    ABIERTO = "abierto"
+    CERRADO = "cerrado"
+
+
+class LadoEntrada(str, enum.Enum):
+    CLIENTE = "cliente"
+    ADMINISTRADOR = "administrador"
+
+
 class Mensaje(Base):
     __tablename__ = "mensaje"
+    __table_args__ = (Index("ix_mensaje_estado_creado", "estado", "creado_en"),)  # Sprint 4: bandeja por estado
 
     id: Mapped[int] = mapped_column(primary_key=True)
     id_cliente: Mapped[int] = mapped_column(
         ForeignKey("cliente.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    motivo: Mapped[MotivoChat] = mapped_column(
+        SAEnum(MotivoChat, name="motivo_chat", values_callable=_valores_enum),
+        nullable=False, default=MotivoChat.OTRO, server_default="otro"
+    )
     asunto: Mapped[str] = mapped_column(String(150), nullable=False)
+    contenido: Mapped[str] = mapped_column(Text, nullable=False)
+    creado_en: Mapped[datetime] = mapped_column(FechaUTC, nullable=False, server_default=func.now())
+    estado: Mapped[EstadoChat] = mapped_column(
+        SAEnum(EstadoChat, name="estado_chat", values_callable=_valores_enum),
+        nullable=False, default=EstadoChat.ABIERTO, server_default="abierto"
+    )
+    cerrado_en: Mapped[datetime | None] = mapped_column(FechaUTC, nullable=True)
+    cerrado_por: Mapped[int | None] = mapped_column(
+        ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+
+class MensajeEntrada(Base):
+    """Una intervención del hilo. `lado` distingue al cliente del administrador."""
+
+    __tablename__ = "mensaje_entrada"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_mensaje: Mapped[int] = mapped_column(
+        ForeignKey("mensaje.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    lado: Mapped[LadoEntrada] = mapped_column(
+        SAEnum(LadoEntrada, name="lado_entrada", values_callable=_valores_enum), nullable=False
+    )
+    id_administrador: Mapped[int | None] = mapped_column(
+        ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     contenido: Mapped[str] = mapped_column(Text, nullable=False)
     creado_en: Mapped[datetime] = mapped_column(FechaUTC, nullable=False, server_default=func.now())
 

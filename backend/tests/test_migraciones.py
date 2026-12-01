@@ -12,7 +12,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
 from app.core.config import get_settings
 from app.core.db import Base
@@ -47,6 +47,7 @@ def test_hay_una_sola_cabeza_y_la_cadena_es_completa():
     esperado = [
         "001_usuarios", "002_roles", "003_ciudades", "004_vuelos", "005_busquedas", "006_paises",
         "007_noticias", "008_compras_financiero", "020_geografia_por_pais", "021_promociones", "022_checkin_pasabordo",
+        "025_iteracion4",
     ]
     for rev in esperado:
         assert rev in cadena, f"Revision {rev} no encontrada en la cadena: {cadena}"
@@ -118,3 +119,37 @@ def test_021_y_022_crean_promocion_y_pasabordo_y_se_pueden_bajar_y_subir(url_tem
 
     command.upgrade(cfg, "head")
     assert {"promocion", "pasabordo"} <= set(inspect(create_engine(url_temporal)).get_table_names())
+
+
+def test_025_agrega_auditoria_e_indices_hace_backfill_y_se_puede_bajar_y_subir(url_temporal):
+    """Sprint 4 (B1-27): columnas de auditoria de noticia + indices compuestos; no pierde datos."""
+    cfg = _config()
+    command.upgrade(cfg, "024_chat_indice_cerrado_por")
+    engine = create_engine(url_temporal)
+    with engine.begin() as con:
+        con.execute(text(
+            "INSERT INTO noticia (tipo, titulo, publicada_en, vigente_hasta) "
+            "VALUES ('general', 'Hola', '2026-11-01 10:00:00', '2026-12-01 10:00:00')"
+        ))
+    assert "creado_por" not in {c["name"] for c in inspect(engine).get_columns("noticia")}
+
+    command.upgrade(cfg, "head")
+    inspector = inspect(create_engine(url_temporal))
+    assert {"creado_por", "actualizado_en", "actualizado_por"} <= {c["name"] for c in inspector.get_columns("noticia")}
+    assert "ix_busqueda_cliente_creada" in {i["name"] for i in inspector.get_indexes("busqueda")}
+    assert "ix_compra_cliente_pagada" in {i["name"] for i in inspector.get_indexes("compra")}
+    assert "ix_vuelo_estado_salida_ruta" in {i["name"] for i in inspector.get_indexes("vuelo")}
+    assert "ix_mensaje_estado_creado" in {i["name"] for i in inspector.get_indexes("mensaje")}
+    with create_engine(url_temporal).connect() as con:
+        fila = con.execute(text("SELECT titulo, creado_por, actualizado_en, publicada_en FROM noticia")).one()
+    assert fila.titulo == "Hola" and fila.creado_por is None and fila.actualizado_en == fila.publicada_en
+
+    command.downgrade(cfg, "024_chat_indice_cerrado_por")
+    inspector = inspect(create_engine(url_temporal))
+    assert "creado_por" not in {c["name"] for c in inspector.get_columns("noticia")}
+    assert "ix_compra_cliente_pagada" not in {i["name"] for i in inspector.get_indexes("compra")}
+    with create_engine(url_temporal).connect() as con:
+        assert con.execute(text("SELECT titulo FROM noticia")).scalar_one() == "Hola"
+
+    command.upgrade(cfg, "head")
+    assert "actualizado_por" in {c["name"] for c in inspect(create_engine(url_temporal)).get_columns("noticia")}

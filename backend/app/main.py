@@ -27,6 +27,7 @@ from app.modules.catalogos.seeds import (
     asegurar_departamentos,
     asegurar_paises,
 )
+from app.modules.chatbot.router import router as chatbot_router
 from app.modules.compras.router import router as compras_router
 from app.modules.compras.service import vencer_reservas
 from app.modules.financiero import models as _financiero_models  # noqa: F401
@@ -36,6 +37,7 @@ from app.modules.noticias import service as noticias_service
 from app.modules.noticias.router import router as noticias_router
 from app.modules.notificaciones import models as _notificaciones_models  # noqa: F401
 from app.modules.notificaciones.service import enviar_pendientes
+from app.modules.recomendacion.router import router as recomendacion_router
 from app.modules.tiquetes.router import router as tiquetes_router
 from app.modules.usuarios.router import router as usuarios_router
 from app.modules.usuarios.service import asegurar_root_por_defecto
@@ -184,6 +186,8 @@ app.include_router(financiero_router)
 app.include_router(noticias_router)
 app.include_router(tiquetes_router)
 app.include_router(mensajeria_router)
+app.include_router(recomendacion_router)
+app.include_router(chatbot_router)
 
 
 @app.get("/salud", tags=["Sistema"])

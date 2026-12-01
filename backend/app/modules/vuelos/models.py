@@ -122,6 +122,8 @@ class Vuelo(Base):
         CheckConstraint("costo > 0", name="ck_vuelo_costo_positivo"),
         CheckConstraint("cupos_primera >= 0 AND cupos_economica >= 0", name="ck_vuelo_cupos_no_negativos"),
         CheckConstraint("costo_primera >= 0", name="ck_vuelo_costo_primera_no_negativo"),
+        # Sprint 4: busqueda, recomendaciones y chatbot filtran por estado + salida futura + ruta.
+        Index("ix_vuelo_estado_salida_ruta", "estado", "salida_utc", "id_origen", "id_destino"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -149,11 +151,13 @@ class Vuelo(Base):
         ForeignKey("administrador.id", ondelete="SET NULL"), nullable=True
     )
 
+    promociones: Mapped[list["Promocion"]] = relationship(
+        "Promocion", primaryjoin="and_(Vuelo.id == Promocion.id_vuelo, Promocion.activa == True)",
+        viewonly=True, lazy="selectin"
+    )
+
     origen: Mapped[Ciudad] = relationship(foreign_keys=[id_origen], lazy="joined")
     destino: Mapped[Ciudad] = relationship(foreign_keys=[id_destino], lazy="joined")
-    promociones: Mapped[list["Promocion"]] = relationship(
-        lazy="selectin", order_by="Promocion.id", passive_deletes=True
-    )
 
     # ---- Promocion (Sprint 3, HU25 / D6): no modifica `costo`, solo el precio que se cobra ----
     def porcentaje_promocion(self, ahora: datetime | None = None) -> int:
@@ -203,6 +207,7 @@ class Promocion(Base):
             postgresql_where=text("activa"),
             sqlite_where=text("activa"),
         ),
+        Index("ix_promocion_vuelo_activa", "id_vuelo", "activa"),  # Sprint 4: historial por vuelo
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -225,6 +230,8 @@ class Busqueda(Base):
     """
 
     __tablename__ = "busqueda"
+    # Sprint 4 (HU43): las recomendaciones leen las busquedas de un cliente por orden de fecha.
+    __table_args__ = (Index("ix_busqueda_cliente_creada", "id_cliente", "creada_en"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     id_cliente: Mapped[int] = mapped_column(ForeignKey("cliente.id", ondelete="CASCADE"), nullable=False, index=True)

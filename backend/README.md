@@ -183,6 +183,16 @@ Migraciones: `021_promociones` y `022_checkin_pasabordo` (encadenadas despues de
 (PDF con QR) y se adjunta al correo al enviarlo desde la bandeja de salida; las copias se guardan en `backend/storage/pasabordos/`
 (ignorada por git). Contrato para el frontend: `../frontend/docs/CONTRATO_SPRINT3.md`.
 
+### Recomendaciones y chatbot (Sprint 4, solo rol `cliente`)
+
+| Metodo | Ruta | HU |
+|---|---|---|
+| GET | `/recomendaciones?limite=6` (50 % compras / 50 % busquedas por ruta; solo vuelos programados y futuros; sin historial → «Rutas populares» etiquetadas) | 43 |
+| POST | `/chatbot/mensajes` `{mensaje, historial?}` (motor de reglas en español: vuelos reales, correccion de rutas y ciudades, guia de busqueda y compra; no compra ni guarda nada) | 44, 45, 46 |
+
+Migracion `025_iteracion4`: auditoria de `noticia` (`creado_por`, `actualizado_en`, `actualizado_por`) e indices compuestos para
+recomendaciones y listados. Contrato: `../frontend/docs/CONTRATO_SPRINT4.md`. Postman: `postman/AeroTiquetes_Sprint4_B1.postman_collection.json`.
+
 ## Para integrar con el frontend
 
 - **Error unico:** `{ "error": { "code", "message", "fields" } }`. Lancen `AppError` (`app/core/errors.py`).

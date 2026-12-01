@@ -127,6 +127,8 @@ class Reserva(Base):
 
 class Compra(Base):
     __tablename__ = "compra"
+    # Sprint 4 (HU43): las recomendaciones leen las compras de un cliente por orden de fecha de pago.
+    __table_args__ = (Index("ix_compra_cliente_pagada", "id_cliente", "pagada_en"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     id_cliente: Mapped[int] = mapped_column(ForeignKey("cliente.id", ondelete="CASCADE"), nullable=False, index=True)
