@@ -712,7 +712,7 @@ def _bloquear_vuelo(db: Session, id_vuelo: int) -> Vuelo:
 def aplicar_promocion(db: Session, id_vuelo: int, porcentaje: int, id_administrador: int, *, promocion_id: int | None = None) -> Promocion:
     """Aplica un descuento a un vuelo programado que no ha salido. La promocion activa anterior (si habia) pasa a
     inactiva sin borrarse: solo hay una activa por vuelo (D6). No modifica `vuelo.costo` ni tiquetes ya vendidos."""
-    if type(porcentaje) is not int or not 1 <= porcentaje <= 100:
+    if not isinstance(porcentaje, int) or not 1 <= porcentaje <= 100:
         raise _error("Porcentaje inválido.", 422, "validacion", {"porcentaje": "Entero de 1 a 100."})
     try:
         vuelo = _bloquear_vuelo(db, id_vuelo)

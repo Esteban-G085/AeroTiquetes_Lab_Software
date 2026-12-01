@@ -245,7 +245,7 @@ class VueloCancelar(BaseModel):
 class PromocionIn(BaseModel):
     """Cuerpo de `POST /admin/vuelos/{id}/promocion` (HU25)."""
 
-    porcentaje: int = Field(strict=True, ge=1, le=100, description="Descuento entero de 1 a 100 sobre la tarifa vigente.")
+    porcentaje: int = Field(ge=1, le=100, description="Descuento entero de 1 a 100 sobre la tarifa vigente.")
 
 
 class PromocionOut(BaseModel):
