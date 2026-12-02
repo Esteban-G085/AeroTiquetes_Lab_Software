@@ -90,7 +90,8 @@ describe('módulos del Sprint 2 y 3 en el menú y en los permisos', () => {
     expect(getRouteMeta('/admin/vuelos/7').title).toBe('Consultar vuelo')
   })
 
-  it('recomendación y chatbot no existen en este sprint (Iteración 4)', () => {
-    for (const p of ['/recomendados', '/asistente']) expect(getRouteMeta(p), p).toBeUndefined()
+  it('recomendación y chatbot existen en este sprint (Iteración 4, F1-24/F1-25)', () => {
+    expect(getRouteMeta('/recomendaciones')?.title).toBe('Recomendados para ti')
+    expect(getRouteMeta('/chatbot')?.title).toBe('Asistente de vuelo')
   })
 })
