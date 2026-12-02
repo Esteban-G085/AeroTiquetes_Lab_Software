@@ -4,6 +4,7 @@ import { Button, Input } from '@/components/ui'
 import { useToast } from '@/components/feedback'
 import { FlightCard } from '@/components/travel'
 import { enviarMensajeChatbot } from '../api'
+import { adaptarVueloRecomendacion } from '../adaptadores'
 import { validarMensajeChatbot } from '../rules'
 import '../recomendacion.css'
 
@@ -124,31 +125,32 @@ export default function ChatWidget({ abiertoPorDefecto = false }) {
   }
 
   const renderVuelos = (vuelos) =>
-    vuelos.map((v) => (
-      <FlightCard
-        key={v.id}
-        codigo={v.codigo}
-        origen={{ ciudad: v.origen?.ciudad || '', codigo: v.origen?.codigo || '' }}
-        destino={{ ciudad: v.destino?.ciudad || '', codigo: v.destino?.codigo || '' }}
-        salida={v.salida_utc}
-        llegada={v.llegada_utc}
-        salidaZona={v.origen?.zona_horaria || 'America/Bogota'}
-        llegadaZona={v.destino?.zona_horaria || 'America/Bogota'}
-        duracionMin={v.duracion_min}
-        precio={v.precio_efectivo ?? v.costo_efectivo ?? v.costo ?? 0}
-        moneda="COP"
-        action={
-          <Button
-            as={Link}
-            to={`/vuelos/${v.id}`}
-            variant="outline-primary"
-            size="sm"
-          >
-            Ver detalle
-          </Button>
-        }
-      />
-    ))
+    vuelos.map((fila) => {
+      const v = adaptarVueloRecomendacion(fila)
+      return (
+        <FlightCard
+          key={v.id}
+          codigo={v.codigo}
+          origen={{ ciudad: v.origen?.ciudad || '', codigo: v.origen?.codigo || '' }}
+          destino={{ ciudad: v.destino?.ciudad || '', codigo: v.destino?.codigo || '' }}
+          salida={v.salida}
+          llegada={v.llegada}
+          salidaZona={v.salida_zona || 'America/Bogota'}
+          llegadaZona={v.llegada_zona || 'America/Bogota'}
+          duracionMin={v.duracion_min}
+          precio={v.precio}
+          moneda="COP"
+          action={
+            <Link
+              to={`/vuelos/${v.id}`}
+              className="btn btn-outline-primary btn-sm"
+            >
+              Ver detalle
+            </Link>
+          }
+        />
+      )
+    })
 
   return (
     <div className="chat-widget">

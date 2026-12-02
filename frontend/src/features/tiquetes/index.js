@@ -14,3 +14,6 @@ export default {
       roles: [VISITANTE, CLIENTE], nav: { label: 'Check-in', area: 'main', order: 40 } },
   ],
 }
+
+// Reglas de la ventana de check-in que también usa el historial de compras (evita duplicarlas).
+export { ventanaCheckin } from './rules'

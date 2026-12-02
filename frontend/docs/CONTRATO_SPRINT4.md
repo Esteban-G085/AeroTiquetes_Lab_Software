@@ -138,6 +138,6 @@ Cada módulo tiene su `api.js` y `rules.js` como única fuente de verdad del con
 | `features/vuelos` | `listarPromociones`, `editarPromocion` (nueva fila), `eliminarPromocion`; validación de porcentaje 1–100 |
 | `features/mensajeria` | `listarMensajesAdmin` paginado; `obtenerEstadisticasBandeja`; cambio de filtro cierra hilo abierto; `sin_responder=false` para ver todos |
 
-## 4. Diferencias con el plan (para que el front no se sorprenda)
+## 9. Diferencias con el plan (para que el front no se sorprenda)
 * **Visitante → 401, no 403**: sin sesión el backend responde 401 (comportamiento de toda la API); 403 es para administrador/root.
 * Campos de salida adicionales y opcionales respecto al plan: `enlaces`, `ciudades`, `sugerencias` (chatbot) y `tipo`/`etiqueta`/`mensaje` (recomendaciones).

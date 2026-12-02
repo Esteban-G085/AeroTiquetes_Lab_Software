@@ -314,16 +314,29 @@ def pasabordo_vigente(db: Session, t: Tiquete) -> Pasabordo:
 
 # ---- check-in rapido (sin sesion) ----
 
-def localizar_tiquete_rapido(db: Session, codigo_reserva: str, documento: str) -> Tiquete:
+def localizar_tiquete_rapido(
+    db: Session, codigo_reserva: str, documento: str, id_cliente: int | None = None
+) -> Tiquete:
     """Tiquete que corresponde a codigo de reserva + documento (ya normalizados).
 
     Un codigo puede tener dos tiquetes (ida y regreso). Se elige el comprado que aun no hizo check-in y sale
     primero (preferencia: el que esta dentro de la ventana). 404 igual para "no existe" y "no coinciden":
-    no se revela cual de los dos datos fallo."""
+    no se revela cual de los dos datos fallo.
+
+    Con `id_cliente` (sesion iniciada), si el codigo y el documento no coinciden se busca el tiquete entre los
+    del propio cliente: quien compro para otra persona puede no recordar el documento del viajero y, aun asi,
+    debe ver el motivo real (ventana, cancelacion, check-in hecho) en vez de un falso "no encontrado". Un
+    cliente distinto sigue recibiendo el mismo 404: no se revela nada que no sea suyo."""
     ahora = _ahora()
     candidatos = list(
         db.scalars(select(Tiquete).where(Tiquete.codigo_reserva == codigo_reserva, Tiquete.documento == documento))
     )
+    if not candidatos and id_cliente is not None:
+        candidatos = list(
+            db.scalars(
+                select(Tiquete).where(Tiquete.codigo_reserva == codigo_reserva, Tiquete.id_cliente == id_cliente)
+            )
+        )
     if not candidatos:
         raise _error(
             "No encontramos un tiquete con ese codigo de reserva y ese documento.", "tiquete_no_encontrado",

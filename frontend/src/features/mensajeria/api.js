@@ -7,6 +7,8 @@ import { http } from '@/services/http'
 const asList = (data) => (Array.isArray(data) ? data : data?.items ?? [])
 
 // Los selects de «Todos» mandan ''. Los enums del backend no aceptan la cadena vacía: se omite.
+// `false` SÍ se conserva (p. ej. `sin_responder=false`: en modo paginado el backend lo pone en
+// `true` por defecto, así que «Todos» debe enviarlo explícitamente).
 const params = (filtros) => Object.fromEntries(
   Object.entries(filtros).filter(([, valor]) => valor !== '' && valor !== null && valor !== undefined),
 )

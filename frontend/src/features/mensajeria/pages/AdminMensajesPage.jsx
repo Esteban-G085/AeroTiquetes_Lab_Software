@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ConfirmDialog, Paginacion, Select, Skeleton } from '@/components/ui'
+import { ConfirmDialog, Notice, Paginacion, Select, Skeleton } from '@/components/ui'
 import { EmptyState, ErrorState, useToast } from '@/components/feedback'
 import { PageHeader } from '@/components/layout'
 import { useAsyncData } from '@/utils/useAsyncData'
@@ -26,10 +26,12 @@ export default function AdminMensajesPage() {
   const { status, data, error, reload, refresh } = useAsyncData(() => {
     const filtrosLimpios = { ...filtros, pagina, tamano: TAMANO_PAGINA }
     if (!filtrosLimpios.q) delete filtrosLimpios.q
-    if (pendientes) filtrosLimpios.sin_responder = true
+    // El backend, en modo paginado, asume `sin_responder=true`; «Todos» debe mandar `false` explícito.
+    filtrosLimpios.sin_responder = pendientes
     return listarMensajesAdmin(filtrosLimpios)
   })
   const [stats, setStats] = useState(null)
+  const [statsError, setStatsError] = useState(false)
   const [hiloId, setHiloId] = useState(null)
   const [hilo, setHilo] = useState(null)
   const [hiloError, setHiloError] = useState('')
@@ -48,8 +50,10 @@ export default function AdminMensajesPage() {
   const cargarEstadisticas = useCallback(async () => {
     try {
       setStats(await obtenerEstadisticasBandeja())
+      setStatsError(false)
     } catch {
       setStats(null)
+      setStatsError(true)
     }
   }, [])
 
@@ -177,6 +181,15 @@ export default function AdminMensajesPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {statsError && (
+        <Notice tone="warning" className="mb-3">
+          No pudimos cargar los contadores de la bandeja.{' '}
+          <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={cargarEstadisticas}>
+            Reintentar
+          </button>
+        </Notice>
       )}
 
       {/* El hilo va antes de la bandeja: al abrirlo queda a la vista, no al final de la lista. */}

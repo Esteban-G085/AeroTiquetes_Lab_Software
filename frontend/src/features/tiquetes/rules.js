@@ -57,10 +57,12 @@ export const pasabordoAnulado = (t) => Boolean(t?.pasabordo) && !pasabordoVigent
 
 /**
  * Ventana de check-in de un vuelo.
- *  → { estado: 'antes' | 'abierta' | 'cerrada', abre, cierra }   (ms desde epoch)
+ *  → { estado: 'antes' | 'abierta' | 'cerrada' | 'desconocida', abre, cierra }   (ms desde epoch)
+ * 'desconocida' evita que una fecha de salida inválida se confunda con «el check-in ya cerró».
  */
 export function ventanaCheckin(salidaIso, ahora = Date.now()) {
   const salida = Date.parse(salidaIso)
+  if (!Number.isFinite(salida)) return { estado: 'desconocida', abre: null, cierra: null }
   const abre = salida - VENTANA_ABRE_H * 3_600_000
   const cierra = salida - VENTANA_CIERRA_MIN * 60_000
   return { estado: ahora < abre ? 'antes' : ahora <= cierra ? 'abierta' : 'cerrada', abre, cierra }
@@ -73,8 +75,11 @@ const vueloCancelado = (t) => t.estado === 'cancelado' || t.vuelo?.estado === 'c
  *  → { puede, hecho, motivo, ventana }
  */
 export function evaluarCheckin(t, ahora = Date.now()) {
-  const ventana = ventanaCheckin(t.vuelo.salida, ahora)
-  if (t.checkin_en) return { puede: false, hecho: true, motivo: null, ventana }
+  const ventana = ventanaCheckin(t?.vuelo?.salida, ahora)
+  if (t?.checkin_en) return { puede: false, hecho: true, motivo: null, ventana }
+  if (ventana.estado === 'desconocida') {
+    return { puede: false, hecho: false, ventana, motivo: 'No pudimos leer la fecha de salida de este vuelo. Intenta de nuevo más tarde.' }
+  }
   if (vueloCancelado(t)) {
     return { puede: false, hecho: false, ventana, motivo: t.decision_cancelacion === 'pendiente'
       ? 'El vuelo fue cancelado. La aerolínea está gestionando tu reubicación o reintegro.' : 'Este tiquete está cancelado.' }

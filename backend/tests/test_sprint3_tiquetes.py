@@ -370,6 +370,20 @@ def test_validar_normaliza_codigo_y_documento_y_no_revela_cual_fallo(client, con
     assert client.post("/check-in/rapido/validar", json={"codigo_reserva": "AB"}).status_code == 422
 
 
+def test_validar_con_sesion_reconoce_el_tiquete_del_dueno_aunque_el_documento_no_coincida(client, con_saldo, proximo):
+    t = _un_tiquete(client, con_saldo, proximo)
+    q = _rapido(t, documento="999999999")
+    # Sin sesion el codigo ajeno y el documento equivocado siguen siendo el mismo 404 (no se revela nada).
+    assert client.post("/check-in/rapido/validar", json=q).status_code == 404
+    # El dueno con sesion puede validar solo con el codigo: vera el motivo real (aqui, la ventana ya abierta).
+    r = client.post("/check-in/rapido/validar", json=q, headers=con_saldo)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == t["id"]
+    assert client.get("/check-in/rapido/asientos", params=q, headers=con_saldo).status_code == 200
+    # Otro cliente autenticado no puede usar el codigo ajeno.
+    assert client.post("/check-in/rapido/validar", json=q, headers=_otro_cliente(client)).status_code == 404
+
+
 def test_rapido_rechaza_reservas_sin_pagar_y_tiquetes_cancelados(client, con_saldo, proximo):
     reserva = client.post("/reservas", json=_cuerpo(_item(proximo)), headers=con_saldo).json()
     t = reserva["tiquetes"][0]

@@ -60,6 +60,7 @@ Regla (la valida también el front para explicar): solo `comprado`, desde **24 h
 `CheckInOut` 🔶 = `{ "tiquete": TiqueteOut, "pasabordo": { … } }` (el front también acepta el tiquete directo).
 * El front manda `codigo_reserva` **en mayúsculas y sin espacios**; el `documento` lo manda **tal como se escribe** (el backend normaliza espacios, puntos y guiones, D5).
 * Código y documento que no coinciden: 404 (o 422). El front muestra «No encontramos un tiquete con ese código de reserva y ese documento» sin decir cuál falló.
+* **Con sesión iniciada**, si el código pertenece a un tiquete del propio cliente, el backend lo resuelve aunque el documento no coincida (útil cuando compró para otra persona): así el front muestra el motivo real —ventana, cancelación o check-in hecho— en vez de un falso «no encontrado». Para un tiquete ajeno sigue siendo el mismo 404.
 * **Un visitante no tiene descarga** (el plan no define un endpoint público de PDF): recibe el pasabordo **solo por correo** (pregunta 5).
 * **Cancelar compra después del check-in** (D12): el front ya no ofrece «Cancelar compra» si algún tiquete tiene `checkin_en`; el backend debe rechazarlo (409).
 

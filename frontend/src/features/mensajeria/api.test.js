@@ -37,6 +37,12 @@ describe('API de mensajería como chat (HU32/HU33)', () => {
     expect(seen.params).toEqual({})
   })
 
+  it('conserva sin_responder=false (necesario para que «Todos» no caiga en el default true)', async () => {
+    reply([])
+    await listarMensajesAdmin({ pagina: 1, tamano: 50, sin_responder: false })
+    expect(seen.params).toEqual({ pagina: 1, tamano: 50, sin_responder: false })
+  })
+
   it('obtenerConversacion -> GET /mensajes/{id}', async () => {
     reply({ id: 3, entradas: [] })
     await expect(obtenerConversacion(3)).resolves.toEqual({ id: 3, entradas: [] })

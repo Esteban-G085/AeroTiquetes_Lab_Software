@@ -12,13 +12,14 @@ function Validado({ cred, onOtro }) {
   const { status, data, error, reload } = useAsyncData(() => validarRapidoApi(cred))
   if (status === 'loading') return <div role="status" aria-label="Buscando tu tiquete"><Skeleton height="12rem" /></div>
   if (status === 'error') {
+    const mensaje = error?.status === 404
+      ? 'No encontramos un tiquete con ese código de reserva y ese documento. Revisa los datos e inténtalo de nuevo.'
+      : error?.status === 422
+        ? 'Revisa el formato del código de reserva y del documento e inténtalo de nuevo.'
+        : error?.message
     return (
       <div className="d-grid gap-3">
-        <Notice tone="danger">
-          {error?.status === 404 || error?.status === 422
-            ? 'No encontramos un tiquete con ese código de reserva y ese documento. Revisa los datos e inténtalo de nuevo.'
-            : error?.message}
-        </Notice>
+        <Notice tone="danger">{mensaje}</Notice>
         <div className="d-flex gap-2">
           <Button variant="outline-primary" onClick={onOtro}>Corregir datos</Button>
           {error?.status >= 500 && <Button variant="ghost" onClick={reload}>Reintentar</Button>}
