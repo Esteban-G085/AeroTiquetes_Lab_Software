@@ -16,6 +16,7 @@ alembic==1.14.0
 # --- Seguridad ---
 python-jose[cryptography]==3.4.0
 bcrypt==4.2.1
+setuptools==83.0.0
 
 # --- Integraciones HTTP (Brevo API y Supabase Storage) ---
 httpx==0.28.1
