@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core import email
+from app.core import email, storage
 from app.core.errors import AppError
 from app.core.security import (
     create_access_token,
@@ -92,7 +92,11 @@ def autenticar(db: Session, identificador: str, password: str) -> Usuario:
 
 
 def generar_token(usuario: Usuario) -> str:
-    return create_access_token(subject=str(usuario.id), rol=usuario.rol.value)
+    return create_access_token(
+        subject=str(usuario.id),
+        rol=usuario.rol.value,
+        extra_claims={"token_version": usuario.token_version},
+    )
 
 
 # =========================================================================
@@ -128,17 +132,30 @@ def _validar_unicidad(db: Session, *, dni: str | None, correo: str, nombre_usuar
         )
 
 
+def _detectar_formato_imagen(contenido: bytes) -> str | None:
+    """Detecta el formato de imagen por los magic bytes (cabecera del archivo).
+
+    Devuelve la extension ('.jpg' / '.png') o None si no es un formato soportado.
+    Nunca se confia en `content_type` del cliente: puede ser falsificado.
+    """
+    if contenido.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if contenido.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    return None
+
+
 def guardar_imagen_perfil(imagen: UploadFile | None, contenido: bytes | None) -> str | None:
     if imagen is None or not contenido:
         return None
 
-    tipos_permitidos = {"image/jpeg": ".jpg", "image/png": ".png"}
-    extension = tipos_permitidos.get(imagen.content_type or "")
+    # Valida los magic bytes del contenido real, no el content_type del cliente (A3).
+    extension = _detectar_formato_imagen(contenido)
     if extension is None:
         raise AppError(
             "La imagen de perfil debe ser JPG o PNG.",
             code="imagen_invalida",
-            fields={"imagen": "Formato no soportado."},
+            fields={"imagen": "Formato no soportado o archivo corrupto."},
         )
     if len(contenido) > settings.MAX_IMAGE_SIZE_BYTES:
         raise AppError(
@@ -147,8 +164,21 @@ def guardar_imagen_perfil(imagen: UploadFile | None, contenido: bytes | None) ->
             fields={"imagen": "Archivo demasiado grande."},
         )
 
-    os.makedirs(settings.PERFILES_DIR, exist_ok=True)
     nombre_archivo = f"{uuid.uuid4().hex}{extension}"
+
+    # En la nube el disco es efimero: la foto va al bucket privado de Supabase.
+    if settings.supabase_configurado:
+        try:
+            return storage.subir_imagen(contenido, nombre_archivo, imagen.content_type or "application/octet-stream")
+        except storage.StorageError as exc:
+            raise AppError(
+                "No se pudo guardar la imagen de perfil. Intenta de nuevo en unos minutos.",
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                code="imagen_no_disponible",
+                fields={"imagen": "El almacenamiento no esta disponible."},
+            ) from exc
+
+    os.makedirs(settings.PERFILES_DIR, exist_ok=True)
     ruta = os.path.join(settings.PERFILES_DIR, nombre_archivo)
     with open(ruta, "wb") as f:
         f.write(contenido)
@@ -266,6 +296,7 @@ def cambiar_password(db: Session, usuario: Usuario, actual: str, nueva: str) -> 
             fields={"password_actual": "No coincide con la contrasena registrada."},
         )
     usuario.password_hash = hash_password(nueva)
+    usuario.token_version += 1
     db.commit()
 
 

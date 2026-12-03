@@ -64,6 +64,10 @@ class Usuario(Base, TimestampMixin):
     # `correo` solo cuando el enlace de verificacion se confirma.
     correo_pendiente: Mapped[str | None] = mapped_column(String(255), nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Version del token: se incrementa al cambiar la contrasena o el rol para
+    # revocar todos los JWT emitidos previamente (A2). El claim se valida en
+    # get_current_user; si no coincide, el token se rechaza.
+    token_version: Mapped[int] = mapped_column(default=0, nullable=False)
 
     # Perfil (R03-R12 de Usuarios; comun a administrador y cliente, D2).
     dni: Mapped[str | None] = mapped_column(String(30), unique=True, nullable=True)

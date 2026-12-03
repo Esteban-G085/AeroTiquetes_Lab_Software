@@ -21,4 +21,9 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r requirements.txt
+      # Auditoría de dependencias Python (falla si hay vulnerabilidades).
+      # Se actualiza pip primero para evitar reportar vulnerabilidades del propio gestor.
+      - run: pip install --upgrade pip
+      - run: pip install pip-audit
+      - run: pip-audit
       - run: pytest -q

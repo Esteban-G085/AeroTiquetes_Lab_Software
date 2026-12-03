@@ -101,12 +101,8 @@ class _TarjetaCampos(BaseModel):
     def _vencimiento(cls, v: str | None) -> str | None:
         return None if v is None else _normalizar_vencimiento(v)
 
-    @field_validator("codigo", check_fields=False)
-    @classmethod
-    def _codigo(cls, v: str | None) -> str | None:
-        if v is not None and not re.fullmatch(r"\d{3,4}", v.strip()):
-            raise ValueError("El codigo debe tener 3 o 4 digitos.")
-        return None if v is None else v.strip()
+    # Se elimina la validacion de `codigo` (CVV) por seguridad (C1).
+    # El campo ya no forma parte del modelo de datos.
 
     @field_validator("titular", check_fields=False)
     @classmethod
@@ -121,7 +117,7 @@ class TarjetaCrear(_TarjetaCampos):
     numero: str = Field(description="13 a 19 digitos (se aceptan espacios o guiones).")
     titular: str = Field(min_length=1, max_length=150)
     fecha_expiracion: str = Field(description="MM/AA o MM/AAAA; no puede estar vencida.")
-    codigo: str = Field(description="3 o 4 digitos.")
+    # Se omite `codigo`: ya no se solicita ni se guarda (C1).
 
 
 class TarjetaEditar(_TarjetaCampos):
@@ -131,7 +127,7 @@ class TarjetaEditar(_TarjetaCampos):
     numero: str | None = None
     titular: str | None = Field(default=None, max_length=150)
     fecha_expiracion: str | None = None
-    codigo: str | None = None
+    # Se omite `codigo`: no se edita por seguridad (C1).
 
 
 class TarjetaOut(BaseModel):
@@ -141,23 +137,23 @@ class TarjetaOut(BaseModel):
     tipo: TipoTarjeta
     titular: str
     fecha_expiracion: str
-    numero: str = Field(exclude=True)  # nunca se devuelve completo
+    ultimos4: str  # últimos 4 dígitos (siempre devueltos, nunca el número completo)
+    numero: str = Field(exclude=True)  # se usa solo para derivar marca; nunca se devuelve
 
-    @computed_field
-    @property
-    def ultimos4(self) -> str:
-        return self.numero[-4:]
+    # NOTE: `numero` is deliberately excluded from the output schema
+    # (see Field(exclude=True) above). It is stored in the
+    # database for Luhn validation but never returned to the client.
 
     @computed_field
     @property
     def numero_enmascarado(self) -> str:
-        return f"**** **** **** {self.numero[-4:]}"
+        return f"**** **** **** {self.ultimos4}"
 
     @computed_field
     @property
     def marca(self) -> str:
         """Marca derivada del numero: no se guarda ni se pide al usuario."""
-        return marca_tarjeta(self.numero)
+        return marca_tarjeta(self.numero)  # uses stored numero (full number)
 
 
 class ListaTarjetas(BaseModel):

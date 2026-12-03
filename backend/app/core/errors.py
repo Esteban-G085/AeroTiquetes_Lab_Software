@@ -10,10 +10,14 @@ que la respuesta siempre tenga esta forma sin repetir el envoltorio.
 """
 from typing import Any
 
+import logging
+
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+logger = logging.getLogger("aerotiquetes.api")
 
 
 class AppError(Exception):
@@ -66,6 +70,9 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        # Loguea la traza completa sin incluir datos del cliente (ni PII) en el cuerpo
+        # de la respuesta (M2). El cuerpo de la respuesta es generico y seguro.
+        logger.exception("Error inesperado no controlado")
         return _error_response(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             "error_interno",

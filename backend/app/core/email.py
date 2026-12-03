@@ -8,14 +8,29 @@ lanza `CorreoError`: el llamador decide si lo registra o si deja el correo en
 la bandeja de salida para reintentarlo. Nunca se tumba una compra por correo
 porque el envio ocurre fuera de la transaccion (o en la bandeja).
 """
+import base64
 import html
 import logging
 import smtplib
 from email.message import EmailMessage
 
+import httpx
+
 from app.core.config import get_settings
 
 logger = logging.getLogger("aerotiquetes.email")
+
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
+
+
+def _enmascarar_correo(correo: str) -> str:
+    """Devuelve el correo con la parte local enmascarada (solo logs, M4)."""
+    if "@" not in correo:
+        return correo
+    local, dominio = correo.rsplit("@", 1)
+    if len(local) <= 2:
+        return f"***@{dominio}"
+    return f"{local[0]}***@{dominio}"
 
 
 class CorreoError(Exception):
@@ -31,8 +46,65 @@ def _get_settings():
 def _enviar(
     destinatario: str, asunto: str, cuerpo_html: str, adjuntos: list[tuple[str, bytes, str]] | None = None
 ) -> None:
-    """`adjuntos`: lista de (nombre de archivo, contenido, tipo MIME), p. ej. el PDF del pasabordo."""
+    """Punto unico de envio. `adjuntos`: (nombre, contenido, tipo MIME).
+
+    Despacha al proveedor configurado (SMTP o Brevo) sin cambiar la firma que
+    usan las funciones publicas, la bandeja de salida y las pruebas.
+    """
     settings = _get_settings()
+    if settings.proveedor_correo == "brevo":
+        _enviar_brevo(settings, destinatario, asunto, cuerpo_html, adjuntos)
+    else:
+        _enviar_smtp(settings, destinatario, asunto, cuerpo_html, adjuntos)
+
+
+def _enviar_brevo(
+    settings,
+    destinatario: str,
+    asunto: str,
+    cuerpo_html: str,
+    adjuntos: list[tuple[str, bytes, str]] | None = None,
+) -> None:
+    """Envio por la API HTTPS de Brevo (Render Free bloquea SMTP saliente)."""
+    payload: dict = {
+        "sender": {
+            "email": settings.remitente,
+            "name": (settings.EMAIL_FROM_NAME or "AeroTiquetes").strip(),
+        },
+        "to": [{"email": destinatario}],
+        "subject": asunto,
+        "htmlContent": cuerpo_html,
+    }
+    if adjuntos:
+        payload["attachment"] = [
+            {"name": nombre, "content": base64.b64encode(contenido).decode("ascii")}
+            for nombre, contenido, _mime in adjuntos
+        ]
+    headers = {
+        "api-key": (settings.BREVO_API_KEY or "").strip(),
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    try:
+        with httpx.Client(timeout=15) as client:
+            respuesta = client.post(BREVO_API_URL, json=payload, headers=headers)
+        if respuesta.status_code >= 400:
+            # No se registra el cuerpo: puede contener datos del mensaje.
+            raise CorreoError(
+                f"Brevo rechazo el correo a {destinatario} (HTTP {respuesta.status_code})."
+            )
+    except httpx.HTTPError as exc:
+        raise CorreoError(f"No se pudo enviar el correo a {destinatario} por Brevo: {exc}") from exc
+    logger.info("Correo enviado a %s (Brevo)", _enmascarar_correo(destinatario))
+
+
+def _enviar_smtp(
+    settings,
+    destinatario: str,
+    asunto: str,
+    cuerpo_html: str,
+    adjuntos: list[tuple[str, bytes, str]] | None = None,
+) -> None:
     msg = EmailMessage()
     msg["Subject"] = asunto
     msg["From"] = settings.SMTP_FROM
@@ -50,7 +122,7 @@ def _enviar(
                 if settings.SMTP_USER and settings.SMTP_PASSWORD:
                     smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
                 smtp.send_message(msg)
-            logger.info("Correo enviado a %s (SMTP_SSL)", destinatario)
+            logger.info("Correo enviado a %s (SMTP_SSL)", _enmascarar_correo(destinatario))
             return
 
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as smtp:
@@ -71,7 +143,7 @@ def _enviar(
             if settings.SMTP_USER and settings.SMTP_PASSWORD:
                 smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             smtp.send_message(msg)
-        logger.info("Correo enviado a %s (SMTP %s)", destinatario, settings.SMTP_PORT)
+        logger.info("Correo enviado a %s (SMTP %s)", _enmascarar_correo(destinatario), settings.SMTP_PORT)
     except (OSError, smtplib.SMTPException) as exc:
         raise CorreoError(f"No se pudo enviar el correo a {destinatario}: {exc}") from exc
 

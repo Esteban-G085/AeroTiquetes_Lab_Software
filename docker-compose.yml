@@ -3,16 +3,22 @@
 # SMTP_HOST/SMTP_PORT en backend/.env a localhost:1025 (ver backend/.env.example).
 # Uso:  docker compose up -d     |     Apagar: docker compose down
 # Los datos de la BD se guardan en el volumen "pgdata" y sobreviven a los reinicios.
+#
+# Seguridad (M10):
+#  - Postgres solo escucha en 127.0.0.1 (no expuesto al exterior).
+#  - Las credenciales se leen de .env (no se guardan en el repo).
 services:
   postgres:
     image: postgres:16
     container_name: aerotiquetes-postgres
+    env_file:
+      - backend/.env
     environment:
-      POSTGRES_USER: aerotiquetes
-      POSTGRES_PASSWORD: aerotiquetes
-      POSTGRES_DB: aerotiquetes
+      POSTGRES_USER: ${POSTGRES_USER:-aerotiquetes}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aerotiquetes}
+      POSTGRES_DB: ${POSTGRES_DB:-aerotiquetes}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -25,8 +31,8 @@ services:
     image: axllent/mailpit
     container_name: aerotiquetes-mailpit
     ports:
-      - "1025:1025"   # SMTP: aqui el backend envia los correos
-      - "8025:8025"   # Interfaz web: aqui los lees
+      - "127.0.0.1:1025:1025"   # SMTP: aqui el backend envia los correos
+      - "127.0.0.1:8025:8025"   # Interfaz web: aqui los lees
 
 volumes:
   pgdata:

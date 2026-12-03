@@ -1,0 +1,56 @@
+# Blueprint de Render para el backend (plan gratuito).
+#
+# Las variables marcadas con `sync: false` NO se guardan en el repositorio:
+# Render las pide al crear el blueprint (o se editan en el panel del servicio).
+# No se define DISCORD/SMTP ni ningun secreto real aqui.
+#
+# Antes de desplegar: completar DATABASE_URL (Supabase), ROOT_PASSWORD,
+# BREVO_API_KEY, EMAIL_FROM, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
+# FRONTEND_URL y CORS_ORIGINS (JSON, p. ej. ["https://tu-app.vercel.app"]).
+services:
+  - type: web
+    name: aerotiquetes-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # Aplica las migraciones existentes y arranca la API en el puerto de Render.
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /salud
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.10"
+      - key: APP_ENV
+        value: produccion
+      - key: DATABASE_URL
+        sync: false
+      # Render genera un secreto seguro; nunca se escribe en el repo.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRE_MINUTES
+        value: "30"
+      - key: ROOT_ID
+        value: root
+      - key: ROOT_PASSWORD
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_FROM_NAME
+        value: AeroTiquetes
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: perfiles
+      - key: SUPABASE_SIGNED_URL_TTL
+        value: "3600"
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
