@@ -8,6 +8,7 @@ sobre-escribir valores facilmente en los tests (ver tests/conftest.py).
 from functools import lru_cache
 from typing import List
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,19 @@ class Settings(BaseSettings):
 
     # --- Base de datos ---
     DATABASE_URL: str = "postgresql+psycopg://aerotiquetes:aerotiquetes@localhost:5432/aerotiquetes"
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalizar_database_url(cls, valor):
+        """Supabase entrega `postgres://` o `postgresql://`; SQLAlchemy necesita
+        el driver explicito. Se normaliza aqui para no obligar a editarla a mano."""
+        if not isinstance(valor, str):
+            return valor
+        if valor.startswith("postgres://"):
+            return "postgresql+psycopg://" + valor[len("postgres://"):]
+        if valor.startswith("postgresql://"):
+            return "postgresql+psycopg://" + valor[len("postgresql://"):]
+        return valor
 
     # --- JWT / seguridad ---
     JWT_SECRET: str = "cambia-este-secreto-en-produccion"
@@ -45,6 +59,22 @@ class Settings(BaseSettings):
     SMTP_USE_TLS: bool = True
     SMTP_USE_SSL: bool = False
     SMTP_FORCE_TLS: bool = False
+
+    # --- Correo por API (Brevo) ---
+    # "smtp" en desarrollo (Gmail/Mailpit). En produccion se exige "brevo":
+    # Render Free bloquea puertos SMTP, asi que el correo sale por HTTPS.
+    EMAIL_PROVIDER: str = "smtp"
+    BREVO_API_KEY: str | None = None
+    EMAIL_FROM: str | None = None
+    EMAIL_FROM_NAME: str = "AeroTiquetes"
+
+    # --- Supabase Storage (imagenes de perfil) ---
+    # Bucket privado: la clave de servicio solo vive en el backend y las URLs
+    # que recibe el navegador se firman bajo demanda (ver core/storage.py).
+    SUPABASE_URL: str | None = None
+    SUPABASE_SERVICE_ROLE_KEY: str | None = None
+    SUPABASE_BUCKET: str = "perfiles"
+    SUPABASE_SIGNED_URL_TTL: int = 3600
 
     # --- Integracion con el frontend ---
     FRONTEND_URL: str = "http://localhost:5173"
@@ -74,12 +104,50 @@ class Settings(BaseSettings):
         host = (self.SMTP_HOST or "").strip().lower().rstrip(".")
         return host in {"localhost", "127.0.0.1", "::1", "mailpit"} or host.startswith("mailpit.")
 
-    def validar_correo(self) -> None:
-        """Se llama al arrancar: un SMTP remoto (Gmail) necesita credenciales y TLS.
+    @property
+    def proveedor_correo(self) -> str:
+        return (self.EMAIL_PROVIDER or "smtp").strip().lower()
 
-        Con un SMTP local de prueba no exige nada para no romper las pruebas ni
-        el desarrollo sin internet. Nunca incluye la contraseña en el mensaje.
+    @property
+    def remitente(self) -> str:
+        """Direccion visible del remitente (Brevo exige una verificada)."""
+        return (self.EMAIL_FROM or self.SMTP_FROM or "").strip()
+
+    @property
+    def supabase_configurado(self) -> bool:
+        return bool((self.SUPABASE_URL or "").strip() and (self.SUPABASE_SERVICE_ROLE_KEY or "").strip())
+
+    def validar_correo(self) -> None:
+        """Se llama al arrancar: valida el proveedor elegido sin exponer secretos.
+
+        - En produccion se exige Brevo (Render Free no permite SMTP saliente).
+        - `brevo` exige API key y remitente verificado.
+        - `smtp` conserva la validacion de siempre (Gmail necesita credenciales y
+          TLS); un SMTP local de prueba queda exento.
         """
+        proveedor = self.proveedor_correo
+        if proveedor not in {"smtp", "brevo"}:
+            raise RuntimeError(
+                f"EMAIL_PROVIDER invalido: '{self.EMAIL_PROVIDER}'. Usa 'smtp' o 'brevo'."
+            )
+        if self.es_produccion and proveedor != "brevo":
+            raise RuntimeError(
+                "En produccion el correo debe enviarse con Brevo (EMAIL_PROVIDER=brevo): "
+                "Render Free no permite conexiones SMTP salientes."
+            )
+        if proveedor == "brevo":
+            falta = []
+            if not (self.BREVO_API_KEY or "").strip():
+                falta.append("BREVO_API_KEY")
+            if not (self.EMAIL_FROM or "").strip():
+                falta.append("EMAIL_FROM")
+            if falta:
+                raise RuntimeError(
+                    "Configuracion de Brevo incompleta (faltan " + ", ".join(falta) + "). "
+                    "Configura la API key y un remitente verificado en Brevo."
+                )
+            return
+
         if self.es_smtp_local:
             return
         falta = []
@@ -95,6 +163,22 @@ class Settings(BaseSettings):
                 f"(faltan {', '.join(falta)}). Configura una contrasena de aplicacion de Gmail "
                 "en backend/.env o configura explicitamente un SMTP local de prueba."
             )
+
+    def validar_storage(self) -> None:
+        """Se llama al arrancar: Supabase se configura con las dos variables o ninguna."""
+        url = (self.SUPABASE_URL or "").strip()
+        clave = (self.SUPABASE_SERVICE_ROLE_KEY or "").strip()
+        if not url and not clave:
+            return
+        if not url or not clave:
+            raise RuntimeError(
+                "Configuracion de Supabase Storage incompleta: define SUPABASE_URL y "
+                "SUPABASE_SERVICE_ROLE_KEY juntas (o ninguna para usar disco local)."
+            )
+        if not url.startswith(("http://", "https://")):
+            raise RuntimeError("SUPABASE_URL debe empezar por http:// o https://.")
+        if not (self.SUPABASE_BUCKET or "").strip():
+            raise RuntimeError("SUPABASE_BUCKET no puede estar vacio.")
 
     def validar_seguridad_produccion(self) -> None:
         """Se llama al arrancar: en produccion no se aceptan los secretos de ejemplo."""

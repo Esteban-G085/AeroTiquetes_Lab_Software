@@ -10,6 +10,7 @@ Para correr en desarrollo:  uvicorn app.main:app --reload --port 8000
 """
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -112,12 +113,21 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.validar_seguridad_produccion()  # secretos de ejemplo prohibidos en produccion
-    settings.validar_correo()  # Gmail remoto necesita credenciales y TLS; Mailpit se omite
-    logging.getLogger("aerotiquetes.email").info(
-        "Correo configurado: %s:%s (usuario %s)",
-        settings.SMTP_HOST,
-        settings.SMTP_PORT,
-        "configurado" if settings.SMTP_USER else "sin configurar",
+    settings.validar_correo()  # Brevo en produccion; SMTP/Gmail o Mailpit en desarrollo
+    settings.validar_storage()  # Supabase (opcional): ambas variables o ninguna
+    logger_correo = logging.getLogger("aerotiquetes.email")
+    if settings.proveedor_correo == "brevo":
+        logger_correo.info("Correo configurado: Brevo (remitente %s)", settings.remitente)
+    else:
+        logger_correo.info(
+            "Correo configurado: SMTP %s:%s (usuario %s)",
+            settings.SMTP_HOST,
+            settings.SMTP_PORT,
+            "configurado" if settings.SMTP_USER else "sin configurar",
+        )
+    logging.getLogger("aerotiquetes.storage").info(
+        "Imagenes de perfil: %s",
+        "Supabase Storage (bucket privado)" if settings.supabase_configurado else "disco local (static/perfiles)",
     )
     # Arranque: root por defecto (R17-19) y catalogos, todos idempotentes
     # para que correr la app varias veces no duplique nada.
@@ -173,6 +183,9 @@ app.add_middleware(
 
 register_error_handlers(app)
 
+# En un despliegue limpio la carpeta puede no existir todavia; StaticFiles falla
+# al montar si la ruta no esta. Se crea antes (las fotos nuevas van a Supabase).
+os.makedirs("static", exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # Cada modulo expone su propio router; se montan todos bajo el mismo app para

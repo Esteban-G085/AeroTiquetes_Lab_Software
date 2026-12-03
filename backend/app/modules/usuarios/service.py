@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core import email
+from app.core import email, storage
 from app.core.errors import AppError
 from app.core.security import (
     create_access_token,
@@ -147,8 +147,21 @@ def guardar_imagen_perfil(imagen: UploadFile | None, contenido: bytes | None) ->
             fields={"imagen": "Archivo demasiado grande."},
         )
 
-    os.makedirs(settings.PERFILES_DIR, exist_ok=True)
     nombre_archivo = f"{uuid.uuid4().hex}{extension}"
+
+    # En la nube el disco es efimero: la foto va al bucket privado de Supabase.
+    if settings.supabase_configurado:
+        try:
+            return storage.subir_imagen(contenido, nombre_archivo, imagen.content_type or "application/octet-stream")
+        except storage.StorageError as exc:
+            raise AppError(
+                "No se pudo guardar la imagen de perfil. Intenta de nuevo en unos minutos.",
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                code="imagen_no_disponible",
+                fields={"imagen": "El almacenamiento no esta disponible."},
+            ) from exc
+
+    os.makedirs(settings.PERFILES_DIR, exist_ok=True)
     ruta = os.path.join(settings.PERFILES_DIR, nombre_archivo)
     with open(ruta, "wb") as f:
         f.write(contenido)

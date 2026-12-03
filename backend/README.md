@@ -28,20 +28,24 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 - Swagger: http://localhost:8000/docs · Esquema: `/openapi.json`
-- Correo: **Gmail por defecto** (`smtp.gmail.com:587`, STARTTLS). La app valida al arrancar que haya usuario, contrasena de aplicacion y TLS. Mailpit (http://localhost:8025) queda como alternativa explicita para pruebas locales.
+- Correo: **SMTP en desarrollo** (`EMAIL_PROVIDER=smtp`: Gmail `smtp.gmail.com:587` o Mailpit) y **Brevo en produccion** (`EMAIL_PROVIDER=brevo`). La app valida el proveedor al arrancar sin exponer secretos. Detalle abajo.
 - Al arrancar se crea el **root por defecto** (`ROOT_ID` / `ROOT_PASSWORD` del `.env`), y se siembra el **catalogo de 37 ciudades** (idempotente). Los 4 roles (`root`, `administrador`, `cliente`, `visitante`) son fijos y viven en el codigo, no en tablas.
 - Migraciones (cadena real, `alembic history`): `001_usuarios` -> `002_roles` -> `003_ciudades` -> `004_vuelos` -> `005_busquedas` -> `006_paises` -> `007_noticias` -> `008_compras_financiero` -> `007_quitar_roles` -> `009_costo_primera` -> `010_noticia_contenido` -> `011_asientos` -> `012_noticia_vuelo_opcional` -> `013_modelado_noticias` -> `014_sillas_texto` -> `015_bandeja_salida` -> `016_movimientos_billetera` -> `017_noticia_eliminada`.
   (`007_noticias` crea noticia, suscripcion, mensaje y respuesta; `008` crea billetera, tarjeta, viajero, reserva, compra y tiquete; `007_quitar_roles` elimina las tablas `rol` y `rol_modulo` porque la gestion de roles no era un requisito; `009` agrega `costo_primera`; `011` crea el mapa de asientos; `014` unifica `numero_silla` como texto; `015` crea la bandeja de salida de correos; `016` crea la auditoria interna de movimientos de billetera; `017` agrega `noticia.eliminada_en` para el borrado logico de noticias.)
 - Reservas vencidas: una tarea del servidor (cada 60 s) libera los cupos de las reservas que pasaron de 24 h; ademas se comprueba al consultar o comprar.
 
-## Correo electrónico (Gmail por defecto)
+## Correo electrónico (SMTP en desarrollo, Brevo en producción)
 
 El sistema envía correos para:
 - Invitación de administrador (HU23) — `POST /root/administradores`
 - Verificación de cambio de correo (HU2) — `POST /me/correo`
 - Códigos de reserva y avisos de reintegro (Sprint 2)
+- Pasabordo en PDF adjunto (Sprint 3)
 
-### Configuración por defecto: Gmail
+`EMAIL_PROVIDER` elige el transporte: `smtp` (por defecto en desarrollo) o `brevo`.
+En producción se exige `brevo` porque el plan gratuito de Render no permite SMTP saliente.
+
+### Configuración de desarrollo: Gmail
 
 `.env.example` y los defaults de `app/core/config.py` apuntan a `smtp.gmail.com:587` con STARTTLS.
 Al arrancar, `lifespan` llama a `settings.validar_correo()`: si el host es remoto exige `SMTP_USER`,
@@ -77,6 +81,36 @@ SMTP_USE_TLS=false
 
 `validar_correo()` omite la validación cuando el host es `localhost`, `127.0.0.1`, `::1` o `mailpit`.
 Levanta la bandeja con `docker compose up -d` desde la raíz y abre http://localhost:8025.
+
+### Producción: Brevo (API HTTPS)
+
+```env
+EMAIL_PROVIDER=brevo
+BREVO_API_KEY=xkeysib-...
+EMAIL_FROM=no-responder@tudominio.com   # remitente verificado en Brevo
+EMAIL_FROM_NAME=AeroTiquetes
+```
+
+La API key solo vive en el backend. `enviar_crudo` y las plantillas no cambian: el adaptador
+de Brevo arma el HTML y adjunta el PDF en Base64. Si Brevo responde 4xx/5xx o hay timeout, se
+lanza `CorreoError` y la bandeja `notificacion_pendiente` reintenta con la misma lógica de siempre.
+
+### Imágenes de perfil: Supabase Storage
+
+En desarrollo se guardan en `backend/static/perfiles/` y se sirven por `/static`.
+En la nube el disco de Render es efímero, así que con estas variables las fotos nuevas van a un
+bucket **privado** y el navegador recibe una URL firmada temporal (caché en memoria):
+
+```env
+SUPABASE_URL=https://<proyecto>.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=...
+SUPABASE_BUCKET=perfiles
+SUPABASE_SIGNED_URL_TTL=3600
+```
+
+La service role key nunca sale del backend. Las fotos antiguas guardadas como
+`static/perfiles/...` siguen funcionando en local; para verlas en producción hay que migrarlas al
+bucket (ver la guía de despliegue). El límite de 2 MB y los formatos JPG/PNG no cambian.
 
 > **Tolerante a fallos:** si el envío falla pese a la configuración válida, el correo queda en
 > `notificacion_pendiente` y un worker lo reintenta cada 30 s. La compra o la invitación no se tumban

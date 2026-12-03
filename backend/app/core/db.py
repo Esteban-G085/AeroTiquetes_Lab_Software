@@ -15,7 +15,12 @@ from app.core.config import get_settings
 
 settings = get_settings()
 
-_connect_args = {"check_same_thread": False} if settings.is_sqlite else {}
+if settings.is_sqlite:
+    _connect_args = {"check_same_thread": False}
+else:
+    # Supabase (PgBouncer en modo transaccion) no soporta sentencias preparadas
+    # con nombre; desactivarlas evita errores intermitentes con el pooler.
+    _connect_args = {"prepare_threshold": None}
 
 engine = create_engine(settings.DATABASE_URL, pool_pre_ping=True, connect_args=_connect_args)
 

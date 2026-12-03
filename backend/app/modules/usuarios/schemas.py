@@ -38,12 +38,25 @@ def validar_formulario(schema_cls: Type[_T], datos: dict) -> _T:
 
 
 def url_imagen(ruta: str | None) -> str | None:
-    """Ruta guardada en la base (ej. 'static/perfiles/x.png', o con '\\' si se
-    guardo desde Windows) -> ruta publica que el front usa en <img> ('/static/...').
-    El front le antepone la URL base de la API (resolveMediaUrl)."""
+    """Convierte lo guardado en `imagen_perfil` en algo usable por <img>.
+
+    - URL absoluta (fotos ya firmadas o externas): se devuelve tal cual.
+    - Ruta local (`static/perfiles/x.png`, incluso con '\\' de Windows): se
+      devuelve como `/static/...`; el front le antepone la URL base de la API.
+    - Clave de Supabase Storage (`perfiles/<uuid>.png`): se firma bajo demanda;
+      si la firma falla se devuelve `None` (la foto simplemente no se muestra).
+    """
     if not ruta:
         return None
+    if ruta.lower().startswith(("http://", "https://", "blob:", "data:")):
+        return ruta
     limpia = ruta.replace("\\", "/").lstrip("/")
+    from app.core import storage  # import diferido: mantiene schemas liviano
+    from app.core.config import get_settings
+
+    if get_settings().supabase_configurado and not limpia.startswith("static/"):
+        # Clave del bucket privado: el navegador necesita una firma temporal.
+        return storage.url_firmada(limpia)
     return f"/{limpia}"
 
 

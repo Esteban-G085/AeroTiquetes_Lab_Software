@@ -14,6 +14,9 @@ npm run dev                     # http://localhost:5173
 Requiere **Node ≥ 22.19** (`jsdom@30` y `undici@8`, que usa las pruebas, lo exigen; el CI corre con Node 22).
 El backend debe permitir CORS para `http://localhost:5173`.
 
+> `npm run build` (modo producción) **exige** `VITE_API_URL`: si falta, el build falla en vez de
+> publicar un frontend apuntando a `localhost`. En Vercel se define esa variable en el panel.
+
 | Comando | Qué hace |
 |---|---|
 | `npm run dev` | Servidor de desarrollo |
@@ -33,10 +36,21 @@ En desarrollo, **`/dev/ui`** muestra el catálogo de componentes base.
 
 | Variable | Uso |
 |---|---|
-| `VITE_API_URL` | URL del backend FastAPI (por defecto `http://localhost:8000`) |
+| `VITE_API_URL` | URL del backend FastAPI. En desarrollo cae a `http://localhost:8000`; en producción es obligatoria |
 | `VITE_IDLE_MINUTES` | Minutos de inactividad antes de cerrar sesión (por defecto 30, RNF06) |
 
 Se leen **solo** desde `src/config/env.js`. Nadie más lee `import.meta.env`.
+
+## Despliegue en Vercel
+
+La carpeta `frontend/` se publica como proyecto independiente:
+
+- **Root Directory:** `frontend`
+- **Framework:** Vite · **Build:** `npm run build` · **Output:** `dist`
+- **Variable:** `VITE_API_URL=https://<backend-en-render>`
+- `vercel.json` ya incluye el rewrite de React Router (`/* → /index.html`).
+
+El paso a paso completo está en [`docs/DESPLIEGUE_GRATUITO.md`](../docs/DESPLIEGUE_GRATUITO.md).
 
 ## Estructura
 
