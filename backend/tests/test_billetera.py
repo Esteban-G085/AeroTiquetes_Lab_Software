@@ -21,7 +21,7 @@ def cab(client):
 
 def _tarjeta(**over) -> dict:
     anio = date.today().year + 3
-    base = dict(tipo="credito", numero="4111 1111 1111 1111", titular="Ana  Gomez", fecha_expiracion=f"12/{anio}", codigo="123")
+    base = dict(tipo="credito", marca="Visa", ultimos4="1111", titular="Ana  Gomez", fecha_expiracion=f"12/{anio}")
     base.update(over)
     return base
 
@@ -66,23 +66,27 @@ def test_agregar_listar_editar_y_eliminar_tarjeta(client, cab, db_session):
     creada = client.post("/mi-billetera/tarjetas", json=_tarjeta(), headers=cab)
     assert creada.status_code == 201, creada.text
     t = creada.json()
-    assert t["tipo"] == "credito" and t["titular"] == "Ana Gomez"
+    assert t["tipo"] == "credito" and t["marca"] == "Visa" and t["titular"] == "Ana Gomez"
     assert t["ultimos4"] == "1111" and t["numero_enmascarado"] == "**** **** **** 1111"
-    assert "numero" not in t and "codigo" not in t  # nunca se devuelven completos
+    assert "numero" not in t and "codigo" not in t  # nunca se devuelven ni se almacenan
 
-    # R10: en la base de datos se guarda la informacion completa (numero para Luhn)
-    # pero nunca se devuelve en la API; el CVV (codigo) ya no se guarda (C1).
     fila = db_session.get(Tarjeta, t["id"])
-    assert fila.numero == "4111111111111111"
+    assert fila.marca == "Visa"
     assert fila.ultimos4 == "1111"
-    assert not hasattr(fila, "codigo")  # el CVV se elimino de la modelo
+    assert not hasattr(fila, "numero")  # nunca se almacena el numero completo
+    assert not hasattr(fila, "codigo")  # el CVV nunca se almacena
 
     lista = client.get("/mi-billetera/tarjetas", headers=cab).json()["items"]
     assert [x["id"] for x in lista] == [t["id"]]
 
-    editada = client.put(f"/mi-billetera/tarjetas/{t['id']}", json={"tipo": "debito", "titular": "Ana M. Gomez"}, headers=cab)
+    editada = client.put(
+        f"/mi-billetera/tarjetas/{t['id']}",
+        json={"tipo": "debito", "marca": "Mastercard", "titular": "Ana M. Gomez"},
+        headers=cab,
+    )
     assert editada.status_code == 200
-    assert editada.json()["tipo"] == "debito" and editada.json()["titular"] == "Ana M. Gomez"
+    assert editada.json()["tipo"] == "debito" and editada.json()["marca"] == "Mastercard"
+    assert editada.json()["titular"] == "Ana M. Gomez"
     assert editada.json()["ultimos4"] == "1111"  # lo que no se envia no cambia
 
     assert client.delete(f"/mi-billetera/tarjetas/{t['id']}", headers=cab).status_code == 204
@@ -91,23 +95,23 @@ def test_agregar_listar_editar_y_eliminar_tarjeta(client, cab, db_session):
 
 def test_se_pueden_registrar_varias_tarjetas_de_ambos_tipos(client, cab):
     client.post("/mi-billetera/tarjetas", json=_tarjeta(), headers=cab)
-    client.post("/mi-billetera/tarjetas", json=_tarjeta(tipo="debito", numero="5500000000000004"), headers=cab)
+    client.post("/mi-billetera/tarjetas", json=_tarjeta(tipo="debito", marca="Mastercard", ultimos4="0004"), headers=cab)
     items = client.get("/mi-billetera/tarjetas", headers=cab).json()["items"]
     assert [i["tipo"] for i in items] == ["credito", "debito"]
 
 
 def test_no_se_repite_el_numero_de_tarjeta_del_mismo_cliente(client, cab):
     client.post("/mi-billetera/tarjetas", json=_tarjeta(), headers=cab)
-    resp = client.post("/mi-billetera/tarjetas", json=_tarjeta(numero="4111 1111 1111 1111"), headers=cab)
+    resp = client.post("/mi-billetera/tarjetas", json=_tarjeta(ultimos4="1111"), headers=cab)
     assert resp.status_code == 409 and resp.json()["error"]["code"] == "tarjeta_duplicada"
 
 
 @pytest.mark.parametrize(
     "campo,valor",
     [
-        ("numero", "1234"), ("numero", "4111-1111-abcd-1234"), ("numero", "4111111111111234"),
+        ("ultimos4", "123"), ("ultimos4", "12345"), ("ultimos4", "12ab"), ("ultimos4", "abcd"),
         ("fecha_expiracion", "13/2099"), ("fecha_expiracion", "01/2020"), ("fecha_expiracion", "2099-12"),
-        ("titular", "   "), ("tipo", "prepago"),
+        ("titular", "   "), ("tipo", "prepago"), ("marca", "Diners"),
     ],
 )
 def test_tarjeta_invalida(client, cab, campo, valor):
@@ -116,12 +120,40 @@ def test_tarjeta_invalida(client, cab, campo, valor):
     assert campo in resp.json()["error"]["fields"]
 
 
-def test_la_marca_se_deriva_del_numero(client, cab):
-    visa = client.post("/mi-billetera/tarjetas", json=_tarjeta(), headers=cab).json()
-    master = client.post(
-        "/mi-billetera/tarjetas", json=_tarjeta(numero="5500000000000004"), headers=cab
-    ).json()
-    assert visa["marca"] == "Visa" and master["marca"] == "Mastercard"
+def test_rechaza_numero_completo_y_cvv_en_creacion_y_edicion(client, cab):
+    resp_num = client.post(
+        "/mi-billetera/tarjetas",
+        json={**_tarjeta(), "numero": "4111111111111111"},
+        headers=cab,
+    )
+    assert resp_num.status_code == 422 and "numero" in resp_num.json()["error"]["fields"]
+
+    resp_cvv = client.post(
+        "/mi-billetera/tarjetas",
+        json={**_tarjeta(), "codigo": "123"},
+        headers=cab,
+    )
+    assert resp_cvv.status_code == 422 and "codigo" in resp_cvv.json()["error"]["fields"]
+
+    creada = client.post("/mi-billetera/tarjetas", json=_tarjeta(), headers=cab).json()
+    edit_num = client.put(
+        f"/mi-billetera/tarjetas/{creada['id']}",
+        json={"numero": "4111111111111111"},
+        headers=cab,
+    )
+    assert edit_num.status_code == 422
+    edit_cvv = client.put(
+        f"/mi-billetera/tarjetas/{creada['id']}",
+        json={"codigo": "123"},
+        headers=cab,
+    )
+    assert edit_cvv.status_code == 422
+
+
+def test_guarda_la_marca_independiente(client, cab):
+    visa = client.post("/mi-billetera/tarjetas", json=_tarjeta(marca="Visa", ultimos4="1111"), headers=cab).json()
+    otra = client.post("/mi-billetera/tarjetas", json=_tarjeta(marca="Otra", ultimos4="2222"), headers=cab).json()
+    assert visa["marca"] == "Visa" and otra["marca"] == "Otra"
 
 
 def test_vencimiento_acepta_mm_aa(client, cab):

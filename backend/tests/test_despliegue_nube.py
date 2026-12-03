@@ -69,6 +69,16 @@ def test_storage_incompleto_falla_al_arrancar():
     completo.validar_storage()  # no lanza
 
 
+def test_produccion_exige_supabase_storage():
+    s = _settings(
+        APP_ENV="produccion",
+        JWT_SECRET="un-secreto-largo",
+        ROOT_PASSWORD="otro-secreto",
+    )
+    with pytest.raises(RuntimeError, match="SUPABASE_URL"):
+        s.validar_storage()
+
+
 # ---------------------------------------------------------------------------
 # Dobles de httpx (sin red)
 # ---------------------------------------------------------------------------

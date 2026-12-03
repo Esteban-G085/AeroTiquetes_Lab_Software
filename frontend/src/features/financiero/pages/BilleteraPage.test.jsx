@@ -7,8 +7,8 @@ import * as api from '../api'
 
 vi.mock('../api')
 
-// La API nunca devuelve el número completo: `numero` ya son los últimos 4 (ver adaptarTarjeta).
-const TARJETA = { id: 1, tipo: 'credito', marca: 'Visa', numero: '1111', titular: 'María José Gómez', vencimiento: '12/29' }
+// La API nunca devuelve ni recibe el número completo: `ultimos4` son los últimos 4 dígitos.
+const TARJETA = { id: 1, tipo: 'credito', marca: 'Visa', ultimos4: '1111', titular: 'María José Gómez', vencimiento: '12/29' }
 const type = (label, v) => userEvent.type(screen.getByLabelText(label), v)
 
 const open = async () => {
@@ -31,9 +31,11 @@ describe('BilleteraPage (HU15–HU17)', () => {
     expect(screen.getByRole('button', { name: 'Mostrar saldo' })).toBeInTheDocument()
   })
 
-  it('las tarjetas se ven enmascaradas: nunca el número completo', async () => {
+  it('las tarjetas se ven enmascaradas con marca, tipo y DEMO: nunca el número completo', async () => {
     await open()
     expect(await screen.findByLabelText(/Tarjeta Crédito •••• 1111/)).toBeInTheDocument()
+    expect(screen.getByText('VISA · CRÉDITO · DEMO')).toBeInTheDocument()
+    expect(screen.getByText('•••• •••• •••• 1111')).toBeInTheDocument()
     expect(screen.queryByText(/4111111111111111/)).not.toBeInTheDocument()
   })
 
@@ -60,7 +62,7 @@ describe('BilleteraPage (HU15–HU17)', () => {
     api.agregarSaldo.mockResolvedValue({ saldo: 510000 })
     api.listarTarjetas.mockResolvedValue([
       TARJETA,
-      { ...TARJETA, id: 2, marca: 'Mastercard', numero: '0004' },
+      { ...TARJETA, id: 2, marca: 'Mastercard', ultimos4: '0004' },
     ])
     await open()
     await userEvent.selectOptions(screen.getByLabelText('Tarjeta registrada'), '2')
@@ -110,19 +112,22 @@ describe('BilleteraPage (HU15–HU17)', () => {
     expect(api.crearTarjeta).not.toHaveBeenCalled()
   })
 
-  it('registra una tarjeta válida y recarga la lista', async () => {
+  it('registra una tarjeta válida y recarga la lista sin pedir número completo ni CVV', async () => {
     api.crearTarjeta.mockResolvedValue({ ...TARJETA, id: 2 })
     await open()
     await userEvent.click(await screen.findByRole('button', { name: /Agregar tarjeta/ }))
     const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Modo demostración: no ingreses datos de una tarjeta real. No se realizan cobros.')).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(/Número de la tarjeta/i)).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(/Código de seguridad/i)).not.toBeInTheDocument()
     await userEvent.selectOptions(within(dialog).getByLabelText('Tipo de tarjeta'), 'debito')
-    await userEvent.type(within(dialog).getByLabelText('Número de la tarjeta'), '5500000000000004')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Marca'), 'Mastercard')
+    await userEvent.type(within(dialog).getByLabelText('Últimos 4 dígitos'), '0004')
     await userEvent.type(within(dialog).getByLabelText('Nombre del titular'), 'María José Gómez')
     await userEvent.type(within(dialog).getByLabelText('Vencimiento'), '12/29')
-    await userEvent.type(within(dialog).getByLabelText('Código de seguridad'), '123')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Guardar tarjeta' }))
     expect(api.crearTarjeta).toHaveBeenCalledTimes(1)
-    expect(api.crearTarjeta.mock.calls[0][0]).toMatchObject({ tipo: 'debito', numero: '5500000000000004' })
+    expect(api.crearTarjeta.mock.calls[0][0]).toMatchObject({ tipo: 'debito', marca: 'Mastercard', ultimos4: '0004' })
     expect(api.listarTarjetas).toHaveBeenCalledTimes(2)
   })
 

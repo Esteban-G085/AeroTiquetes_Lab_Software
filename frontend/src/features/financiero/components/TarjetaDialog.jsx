@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Button, Input, Modal, Notice, Select } from '@/components/ui'
 import { ApiError } from '@/services/apiError'
-import { TARJETA_VACIA, TIPOS_TARJETA, validarTarjeta } from '../validators'
+import { MARCAS_TARJETA, TARJETA_VACIA, TIPOS_TARJETA, validarTarjeta } from '../validators'
 
 /**
- * Registrar o modificar una tarjeta (HU17). Al modificar, número y CVV son opcionales: el backend los conserva si no se escriben.
- * onSave(values) debe lanzar ApiError si el backend rechaza; sus `fields` se pintan en cada campo.
+ * Registrar o modificar una tarjeta de demostración (HU17).
+ * Solo solicita tipo, marca, últimos 4 dígitos, titular y vencimiento (nunca número completo ni CVV).
  */
 export default function TarjetaDialog({ open, tarjeta, onSave, onClose }) {
   // El formulario vive en un hijo con `key`, así cada apertura empieza limpia sin efectos de reinicio.
@@ -15,7 +15,7 @@ export default function TarjetaDialog({ open, tarjeta, onSave, onClose }) {
 
 function Formulario({ tarjeta, onSave, onClose }) {
   const editando = Boolean(tarjeta)
-  const [values, setValues] = useState(editando ? { ...TARJETA_VACIA, ...tarjeta, numero: '', codigo: '' } : { ...TARJETA_VACIA })
+  const [values, setValues] = useState(editando ? { ...TARJETA_VACIA, ...tarjeta } : { ...TARJETA_VACIA })
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -28,7 +28,7 @@ function Formulario({ tarjeta, onSave, onClose }) {
 
   async function submit(e) {
     e.preventDefault()
-    const found = validarTarjeta(values, new Date(), { edicion: editando })
+    const found = validarTarjeta(values, new Date())
     setErrors(found)
     if (Object.keys(found).length) { setFormError(''); return }
     setSaving(true); setFormError('')
@@ -53,17 +53,18 @@ function Formulario({ tarjeta, onSave, onClose }) {
       )}>
       <form id="fi-tarjeta-form" onSubmit={submit} noValidate>
         {formError && <Notice tone="danger" className="mb-3">{formError}</Notice>}
-        <Notice tone="info" className="mb-3">Es una tarjeta simulada: no se valida con ningún banco ni se hacen cobros reales.</Notice>
-        <Select label="Tipo de tarjeta" name="tipo" placeholder="Selecciona" options={TIPOS_TARJETA} value={values.tipo} onChange={onChange} error={errors.tipo} />
-        <Input label="Número de la tarjeta" name="numero" inputMode="numeric" autoComplete="off" value={values.numero} onChange={onChange} error={errors.numero} />
-        <Input label="Nombre del titular" name="titular" autoComplete="off" value={values.titular} onChange={onChange} error={errors.titular} />
+        <Notice tone="info" className="mb-3">Modo demostración: no ingreses datos de una tarjeta real. No se realizan cobros.</Notice>
         <div className="row">
-          <div className="col-6"><Input label="Vencimiento" name="vencimiento" placeholder="MM/AA" autoComplete="off" value={values.vencimiento} onChange={onChange} error={errors.vencimiento} /></div>
           <div className="col-6">
-            <Input label="Código de seguridad" name="codigo" inputMode="numeric" autoComplete="off" value={values.codigo} onChange={onChange}
-              error={errors.codigo} hint={editando ? 'Opcional: solo si quieres cambiarlo.' : undefined} />
+            <Select label="Tipo de tarjeta" name="tipo" placeholder="Selecciona" options={TIPOS_TARJETA} value={values.tipo} onChange={onChange} error={errors.tipo} />
+          </div>
+          <div className="col-6">
+            <Select label="Marca" name="marca" placeholder="Selecciona" options={MARCAS_TARJETA} value={values.marca} onChange={onChange} error={errors.marca} />
           </div>
         </div>
+        <Input label="Últimos 4 dígitos" name="ultimos4" inputMode="numeric" maxLength={4} placeholder="1234" autoComplete="off" value={values.ultimos4} onChange={onChange} error={errors.ultimos4} />
+        <Input label="Nombre del titular" name="titular" autoComplete="off" value={values.titular} onChange={onChange} error={errors.titular} />
+        <Input label="Vencimiento" name="vencimiento" placeholder="MM/AA" autoComplete="off" value={values.vencimiento} onChange={onChange} error={errors.vencimiento} />
       </form>
     </Modal>
   )

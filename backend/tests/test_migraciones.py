@@ -153,3 +153,41 @@ def test_025_agrega_auditoria_e_indices_hace_backfill_y_se_puede_bajar_y_subir(u
 
     command.upgrade(cfg, "head")
     assert "actualizado_por" in {c["name"] for c in inspect(create_engine(url_temporal)).get_columns("noticia")}
+
+
+def test_027_infere_marca_conserva_ultimos4_y_elimina_numero(url_temporal):
+    """Migracion 027: infiere marca, usa 'Otra' si no se puede determinar y borra `numero`."""
+    cfg = _config()
+    command.upgrade(cfg, "e7b6e95c8062")
+    engine = create_engine(url_temporal)
+    with engine.begin() as con:
+        con.execute(text(
+            "INSERT INTO usuario (id, dni, nombres, apellidos, fecha_nacimiento, lugar_nacimiento, "
+            "genero, correo, usuario, password_hash, rol) "
+            "VALUES (1, '100', 'Ana', 'Gomez', '1995-01-01', 'Colombia', 'femenino', "
+            "'ana@example.com', 'ana', 'hash', 'cliente')"
+        ))
+        con.execute(text("INSERT INTO cliente (id) VALUES (1)"))
+        con.execute(text("INSERT INTO billetera (id, id_cliente, saldo) VALUES (1, 1, 0)"))
+        con.execute(text(
+            "INSERT INTO tarjeta (id, id_billetera, tipo, numero, ultimos4, titular, fecha_expiracion) VALUES "
+            "(1, 1, 'CREDITO', '4111111111111111', '1111', 'Ana', '12/2029'), "
+            "(2, 1, 'DEBITO', '9999000000002222', '2222', 'Ana', '12/2029')"
+        ))
+
+    command.upgrade(cfg, "head")
+    inspector = inspect(create_engine(url_temporal))
+    cols = {c["name"] for c in inspector.get_columns("tarjeta")}
+    assert "marca" in cols and "ultimos4" in cols and "numero" not in cols
+
+    with create_engine(url_temporal).connect() as con:
+        filas = con.execute(text("SELECT id, marca, ultimos4 FROM tarjeta ORDER BY id")).fetchall()
+    assert [(f.id, f.marca, f.ultimos4) for f in filas] == [
+        (1, "Visa", "1111"),
+        (2, "Otra", "2222"),
+    ]
+
+    command.downgrade(cfg, "e7b6e95c8062")
+    cols_down = {c["name"] for c in inspect(create_engine(url_temporal)).get_columns("tarjeta")}
+    assert "numero" in cols_down and "marca" not in cols_down
+    command.upgrade(cfg, "head")

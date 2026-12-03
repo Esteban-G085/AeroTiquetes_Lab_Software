@@ -165,13 +165,13 @@ def auth_headers(token: str) -> dict:
 
 
 def crear_tarjeta_valida(client, headers: dict, **over) -> dict:
-    """Registra una tarjeta que pasa Luhn y esta vigente; devuelve la respuesta."""
+    """Registra una tarjeta de demostracion vigente (solo ultimos 4 digitos); devuelve la respuesta."""
     datos = dict(
         tipo="credito",
-        numero="4111 1111 1111 1111",
+        marca="Visa",
+        ultimos4="1111",
         titular="Ana Gomez",
         fecha_expiracion=f"12/{(date.today().year + 3) % 100:02d}",
-        codigo="123",
     )
     datos.update(over)
     resp = client.post("/mi-billetera/tarjetas", json=datos, headers=headers)

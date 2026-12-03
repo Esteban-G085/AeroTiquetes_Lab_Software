@@ -6,9 +6,17 @@ export const TIPOS_TARJETA = [
 ]
 export const tipoLabel = (v) => TIPOS_TARJETA.find((t) => t.value === v)?.label ?? v
 
+export const MARCAS_TARJETA = [
+  { value: 'Visa', label: 'Visa' },
+  { value: 'Mastercard', label: 'Mastercard' },
+  { value: 'American Express', label: 'American Express' },
+  { value: 'Discover', label: 'Discover' },
+  { value: 'Otra', label: 'Otra' },
+]
+
 export const MONTO_MAX = 100_000_000
 export const MONTOS_RAPIDOS = [50_000, 100_000, 200_000, 500_000]
-export const TARJETA_VACIA = Object.freeze({ tipo: '', numero: '', titular: '', vencimiento: '', codigo: '' })
+export const TARJETA_VACIA = Object.freeze({ tipo: '', marca: '', ultimos4: '', titular: '', vencimiento: '' })
 
 const REQUIRED = 'Este campo es obligatorio.'
 const text = (v) => String(v ?? '').trim()
@@ -16,23 +24,6 @@ const NAME_RE = /^[\p{L}][\p{L}\s'’.-]*$/u
 
 /** "1234 5678-9012" → "123456789012" */
 export const soloDigitos = (v) => String(v ?? '').replace(/\D/g, '')
-
-/** Algoritmo de Luhn (mod 10): espejo de la validación del backend al dar de alta la tarjeta. */
-export function validarLuhn(valor) {
-  const digitos = soloDigitos(valor)
-  if (!/^\d{13,19}$/.test(digitos)) return false
-  let total = 0
-  const duplicarPrimero = digitos.length % 2 === 0
-  for (let i = 0; i < digitos.length; i += 1) {
-    let n = Number(digitos[i])
-    if ((i % 2 === 0) === duplicarPrimero) {
-      n *= 2
-      if (n > 9) n -= 9
-    }
-    total += n
-  }
-  return total % 10 === 0
-}
 
 /**
  * Monto escrito por la persona ("1.500.000" o "1500000") → entero, o NaN.
@@ -66,30 +57,23 @@ export function vencimientoVigente(v, ahora = new Date()) {
 
 const campos = {
   tipo: (v) => (!text(v) ? 'Selecciona una opción.' : TIPOS_TARJETA.some((t) => t.value === v) ? null : 'Selecciona una opción válida.'),
-  numero: (v) => {
-    if (!text(v)) return REQUIRED
-    if (!/^[\d\s-]+$/.test(text(v)) || soloDigitos(v).length < 13 || soloDigitos(v).length > 19) {
-      return 'Entre 13 y 19 dígitos.'
-    }
-    return validarLuhn(v) ? null : 'El número de tarjeta no es válido (verificación de Luhn).'
+  marca: (v) => (!text(v) ? 'Selecciona una marca.' : MARCAS_TARJETA.some((m) => m.value === v) ? null : 'Selecciona una marca válida.'),
+  ultimos4: (v) => {
+    const val = text(v)
+    if (!val) return REQUIRED
+    if (!/^\d{4}$/.test(val)) return 'Ingresa exactamente 4 dígitos numéricos.'
+    return null
   },
   titular: (v) => (!text(v) ? REQUIRED : !NAME_RE.test(text(v)) || text(v).length > 60 ? 'Usa solo letras (máximo 60).' : null),
   vencimiento: (v, ahora) => (!text(v) ? REQUIRED : !/^\d{2}\s*\/?\s*\d{2}$/.test(text(v)) ? 'Usa el formato MM/AA.' : !vencimientoVigente(v, ahora) ? 'La tarjeta está vencida o la fecha no es válida.' : null),
-  codigo: (v) => (!text(v) ? REQUIRED : !/^\d{3,4}$/.test(text(v)) ? 'Son 3 o 4 dígitos.' : null),
 }
 
 /**
  * { campo: mensaje } solo de los campos inválidos.
- * En edición, número y código son opcionales (TarjetaEditar del backend): si no se vuelven a
- * escribir, se conservan los guardados. Si se escriben, se validan igual que al crear.
  */
-export function validarTarjeta(values, ahora = new Date(), { edicion = false } = {}) {
+export function validarTarjeta(values, ahora = new Date()) {
   const errors = {}
   for (const [campo, regla] of Object.entries(campos)) {
-    // En edición el campo `numero` puede traer solo los últimos 4 (enmascarado): tampoco se exige.
-    const enmascarado = campo === 'numero'
-      && (!text(values[campo]) || /^\d{1,4}$/.test(soloDigitos(values[campo])))
-    if (edicion && (campo === 'codigo' ? !text(values[campo]) : enmascarado)) continue
     const msg = regla(values[campo], ahora)
     if (msg) errors[campo] = msg
   }

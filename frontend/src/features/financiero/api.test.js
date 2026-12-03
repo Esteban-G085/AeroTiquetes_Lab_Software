@@ -9,7 +9,7 @@ vi.mock('@/services/http', () => ({ http: { get: vi.fn(), post: vi.fn(), put: vi
 const TARJETA_API = {
   id: 4, tipo: 'credito', marca: 'Visa', titular: 'Ana Gómez', fecha_expiracion: '12/2030', ultimos4: '1234', numero_enmascarado: '**** **** **** 1234',
 }
-const FORM = { tipo: 'credito', numero: '4111 1111 1111 1234', titular: ' Ana Gómez ', vencimiento: '12/30', codigo: '123' }
+const FORM = { tipo: 'credito', marca: 'Visa', ultimos4: '1234', titular: ' Ana Gómez ', vencimiento: '12/30' }
 
 beforeEach(() => vi.resetAllMocks())
 
@@ -40,7 +40,7 @@ describe('billetera', () => {
 describe('tarjetas', () => {
   it('la tarjeta del backend se muestra con marca, últimos 4 dígitos y vencimiento corto', () => {
     expect(adaptarTarjeta(TARJETA_API)).toEqual({
-      id: 4, tipo: 'credito', marca: 'Visa', numero: '1234', titular: 'Ana Gómez', vencimiento: '12/30',
+      id: 4, tipo: 'credito', marca: 'Visa', ultimos4: '1234', titular: 'Ana Gómez', vencimiento: '12/30',
     })
     expect(adaptarTarjeta({ ...TARJETA_API, marca: undefined }).marca).toBe('Otra')
   })
@@ -51,28 +51,25 @@ describe('tarjetas', () => {
     expect(http.get).toHaveBeenCalledWith('/mi-billetera/tarjetas')
   })
 
-  it('crearTarjeta envía el número limpio y el vencimiento como fecha_expiracion', async () => {
+  it('crearTarjeta envía solo tipo, marca, ultimos4, titular y fecha_expiracion (nunca numero ni codigo)', async () => {
     http.post.mockResolvedValue({ data: TARJETA_API })
     await crearTarjeta(FORM)
-    expect(http.post).toHaveBeenCalledWith('/mi-billetera/tarjetas', {
-      tipo: 'credito', numero: '4111111111111234', titular: 'Ana Gómez', fecha_expiracion: '12/30', codigo: '123',
+    const [ruta, cuerpo] = http.post.mock.calls[0]
+    expect(ruta).toBe('/mi-billetera/tarjetas')
+    expect(cuerpo).toEqual({
+      tipo: 'credito', marca: 'Visa', ultimos4: '1234', titular: 'Ana Gómez', fecha_expiracion: '12/30',
     })
+    expect(cuerpo).not.toHaveProperty('numero')
+    expect(cuerpo).not.toHaveProperty('codigo')
   })
 
-  it('al editar sin volver a escribir el número completo, no lo envía', async () => {
+  it('actualizarTarjeta envía solo los campos permitidos sin numero ni codigo', async () => {
     http.put.mockResolvedValue({ data: TARJETA_API })
-    await actualizarTarjeta(4, { ...FORM, numero: '1234' })
+    await actualizarTarjeta(4, FORM)
     const [ruta, cuerpo] = http.put.mock.calls[0]
     expect(ruta).toBe('/mi-billetera/tarjetas/4')
     expect(cuerpo).not.toHaveProperty('numero')
-  })
-
-  it('al editar sin CVV no envía codigo vacío que el backend rechazaría', async () => {
-    http.put.mockResolvedValue({ data: TARJETA_API })
-    await actualizarTarjeta(4, { ...FORM, numero: '', codigo: '' })
-    const [, cuerpo] = http.put.mock.calls[0]
     expect(cuerpo).not.toHaveProperty('codigo')
-    expect(cuerpo).not.toHaveProperty('numero')
   })
 
   it('el error de fecha_expiracion se pinta en el campo vencimiento', async () => {

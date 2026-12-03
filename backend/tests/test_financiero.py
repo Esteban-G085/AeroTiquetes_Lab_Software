@@ -66,7 +66,7 @@ def test_recarga_exige_tarjeta_registrada(client, db_session, cab):
 
 
 def test_recarga_rechaza_tarjeta_ajena(client, db_session, cab):
-    ajena = crear_tarjeta_valida(client, cab, numero="5500000000000004")
+    ajena = crear_tarjeta_valida(client, cab, marca="Mastercard", ultimos4="0004")
     otro = _otro_cliente(client)
     resp = recargar(client, otro, 100_000, id_tarjeta=ajena["id"])
     assert resp.status_code == 422 and resp.json()["error"]["code"] == "tarjeta_recarga_invalida"
@@ -74,7 +74,7 @@ def test_recarga_rechaza_tarjeta_ajena(client, db_session, cab):
 
 
 def test_recarga_rechaza_tarjeta_vencida(client, db_session, cab):
-    tarjeta = crear_tarjeta_valida(client, cab, numero="5500000000000004")
+    tarjeta = crear_tarjeta_valida(client, cab, marca="Mastercard", ultimos4="0004")
     db_session.rollback()  # la API usa otra sesion
     fila = db_session.get(Tarjeta, tarjeta["id"])
     fila.fecha_expiracion = "01/2020"  # vencio despues de registrarla

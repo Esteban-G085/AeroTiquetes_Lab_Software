@@ -1,9 +1,9 @@
 import {
-  parseMonto, validarMonto, validarTarjeta, vencimientoVigente, normalizarVencimiento, validarLuhn,
+  parseMonto, validarMonto, validarTarjeta, vencimientoVigente, normalizarVencimiento,
 } from './validators'
 
 const AHORA = new Date('2026-11-06T12:00:00')
-const tarjeta = (extra = {}) => ({ tipo: 'credito', numero: '4111 1111 1111 1111', titular: 'María José Gómez', vencimiento: '12/29', codigo: '123', ...extra })
+const tarjeta = (extra = {}) => ({ tipo: 'credito', marca: 'Visa', ultimos4: '1111', titular: 'María José Gómez', vencimiento: '12/29', ...extra })
 
 describe('montos de la billetera', () => {
   it('interpreta montos escritos con puntos y rechaza basura', () => {
@@ -26,32 +26,23 @@ describe('montos de la billetera', () => {
   })
 })
 
-describe('tarjetas (SRS 3.2.6 RF04–RF08)', () => {
+describe('tarjetas de demostración (solo últimos 4 dígitos)', () => {
   it('una tarjeta completa es válida', () => {
     expect(validarTarjeta(tarjeta(), AHORA)).toEqual({})
   })
   it('exige todos los campos al crear', () => {
-    expect(Object.keys(validarTarjeta({ tipo: '', numero: '', titular: '', vencimiento: '', codigo: '' }, AHORA))).toHaveLength(5)
+    expect(Object.keys(validarTarjeta({ tipo: '', marca: '', ultimos4: '', titular: '', vencimiento: '' }, AHORA))).toHaveLength(5)
   })
-  it('al editar no exige número ni CVV, pero los valida si se escriben', () => {
-    const guardada = tarjeta({ numero: '1234', codigo: '' })
-    expect(validarTarjeta(guardada, AHORA, { edicion: true })).toEqual({})
-    expect(validarTarjeta(guardada, AHORA).numero).toBeTruthy()
-    expect(validarTarjeta({ ...guardada, numero: '4111111111111234' }, AHORA, { edicion: true }).numero).toMatch(/Luhn/)
-    expect(validarTarjeta({ ...guardada, codigo: '12' }, AHORA, { edicion: true }).codigo).toBeTruthy()
+  it('rechaza menos de 4 dígitos, más de 4 dígitos y letras en ultimos4', () => {
+    expect(validarTarjeta(tarjeta({ ultimos4: '123' }), AHORA).ultimos4).toBeTruthy()
+    expect(validarTarjeta(tarjeta({ ultimos4: '12345' }), AHORA).ultimos4).toBeTruthy()
+    expect(validarTarjeta(tarjeta({ ultimos4: '12ab' }), AHORA).ultimos4).toBeTruthy()
+    expect(validarTarjeta(tarjeta({ ultimos4: 'abcd' }), AHORA).ultimos4).toBeTruthy()
   })
-  it('valida número (13–19 dígitos), código (3–4) y tipo', () => {
-    const e = validarTarjeta(tarjeta({ numero: '1234', codigo: '12', tipo: 'otra' }), AHORA)
-    expect(e.numero).toBeTruthy()
-    expect(e.codigo).toBeTruthy()
+  it('valida tipo y marca permitidos', () => {
+    const e = validarTarjeta(tarjeta({ tipo: 'otra', marca: 'Diners' }), AHORA)
     expect(e.tipo).toBeTruthy()
-  })
-  it('el número debe pasar la verificación de Luhn', () => {
-    expect(validarLuhn('4111 1111 1111 1111')).toBe(true)
-    expect(validarLuhn('5500000000000004')).toBe(true)
-    expect(validarLuhn('4111111111111234')).toBe(false)
-    expect(validarLuhn('1234')).toBe(false)
-    expect(validarTarjeta(tarjeta({ numero: '4111111111111234' }), AHORA).numero).toMatch(/Luhn/)
+    expect(e.marca).toBeTruthy()
   })
   it('el mes de vencimiento actual todavía es válido; uno anterior no', () => {
     expect(vencimientoVigente('11/26', AHORA)).toBe(true)

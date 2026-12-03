@@ -165,15 +165,20 @@ class Settings(BaseSettings):
             )
 
     def validar_storage(self) -> None:
-        """Se llama al arrancar: Supabase se configura con las dos variables o ninguna."""
+        """Se llama al arrancar: en produccion exige Supabase Storage; en desarrollo admite disco local."""
         url = (self.SUPABASE_URL or "").strip()
         clave = (self.SUPABASE_SERVICE_ROLE_KEY or "").strip()
         if not url and not clave:
+            if self.es_produccion:
+                raise RuntimeError(
+                    "En produccion es obligatorio configurar Supabase Storage (SUPABASE_URL y "
+                    "SUPABASE_SERVICE_ROLE_KEY) para no guardar imagenes en un disco efimero."
+                )
             return
         if not url or not clave:
             raise RuntimeError(
                 "Configuracion de Supabase Storage incompleta: define SUPABASE_URL y "
-                "SUPABASE_SERVICE_ROLE_KEY juntas (o ninguna para usar disco local)."
+                "SUPABASE_SERVICE_ROLE_KEY juntas (o ninguna en desarrollo para usar disco local)."
             )
         if not url.startswith(("http://", "https://")):
             raise RuntimeError("SUPABASE_URL debe empezar por http:// o https://.")

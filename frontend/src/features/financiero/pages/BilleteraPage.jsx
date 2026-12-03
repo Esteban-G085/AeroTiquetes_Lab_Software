@@ -79,7 +79,7 @@ function SaldoCard({ billetera, tarjetas, onChanged }) {
           placeholder={vigentes.length ? 'Selecciona una tarjeta' : 'No tienes tarjetas vigentes'}
           options={vigentes.map((t) => ({
             value: String(t.id),
-            label: `${t.marca && t.marca !== 'Otra' ? `${t.marca} · ` : ''}•••• ${t.numero} (vence ${t.vencimiento})`,
+            label: `${t.marca && t.marca !== 'Otra' ? `${t.marca} · ` : ''}•••• ${t.ultimos4} (vence ${t.vencimiento})`,
           }))}
         />
         {vigentes.length === 0 && (
@@ -113,7 +113,7 @@ export default function BilleteraPage() {
     setDeleting(true)
     try {
       await eliminarTarjeta(borrar.id)
-      toast.success(`Eliminamos la tarjeta ${maskCard(borrar.numero)}.`)
+      toast.success(`Eliminamos la tarjeta ${maskCard(borrar.ultimos4)}.`)
       setBorrar(null)
       tar.refresh()
     } catch (err) {
@@ -158,14 +158,14 @@ export default function BilleteraPage() {
               ))}
             </div>
           )}
-          <Notice tone="info" className="mt-3">Las tarjetas son simuladas: el número se valida con Luhn, pero no se consulta ningún banco.</Notice>
+          <Notice tone="info" className="mt-3">Modo demostración: solo se guardan los últimos 4 dígitos. No ingreses datos de una tarjeta real ni se realizan cobros.</Notice>
         </section>
       </div>
 
       <TarjetaDialog open={dialog.open} tarjeta={dialog.tarjeta} onSave={guardar} onClose={() => setDialog({ open: false, tarjeta: null })} />
 
       <ConfirmDialog open={Boolean(borrar)} danger loading={deleting} title="Eliminar tarjeta" confirmLabel="Eliminar"
-        message={borrar && `¿Eliminar la tarjeta ${maskCard(borrar.numero)} de ${borrar.titular}? Esta acción no se puede deshacer.`}
+        message={borrar && `¿Eliminar la tarjeta ${maskCard(borrar.ultimos4)} de ${borrar.titular}? Esta acción no se puede deshacer.`}
         onConfirm={confirmarBorrar} onCancel={() => !deleting && setBorrar(null)} />
     </div>
   )

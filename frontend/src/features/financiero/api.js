@@ -1,13 +1,11 @@
 import { http } from '@/services/http'
-import { normalizarVencimiento, soloDigitos } from './validators'
+import { normalizarVencimiento } from './validators'
 
 // Cliente de API de Gestión financiera (B1-16, HU10). Contrato real del backend: docs/CONTRATO_COMPRAS.md §1
 // La billetera se crea con saldo 0 al primer acceso del cliente.
 // Sin historial de movimientos ni comprobantes: el SRS los excluye (RF19, RF20).
 //
-// Las pantallas esperan `{ saldo, moneda }` y tarjetas `{ id, tipo, numero, titular, vencimiento }`; el backend responde
-// `{ saldo }` y `{ id, tipo, titular, fecha_expiracion, ultimos4, numero_enmascarado }` (nunca el número ni el código).
-// Este archivo traduce entre las dos formas.
+// Nunca se envían ni se almacenan números completos de tarjetas ni códigos CVV.
 
 const text = (v) => String(v ?? '').trim()
 
@@ -34,12 +32,12 @@ const vencimientoCorto = (v) => {
   return m ? `${m[1]}/${m[3] ?? m[2]}` : String(v ?? '')
 }
 
-/** Tarjeta del backend → tarjeta de la pantalla. `numero` trae solo los últimos 4 dígitos (la pantalla los enmascara). */
+/** Tarjeta del backend → tarjeta de la pantalla (solo últimos 4 dígitos). */
 export const adaptarTarjeta = (t) => ({
   id: t.id,
   tipo: t.tipo,
   marca: t.marca ?? 'Otra',
-  numero: t.ultimos4,
+  ultimos4: t.ultimos4,
   titular: t.titular,
   vencimiento: vencimientoCorto(t.fecha_expiracion),
 })
@@ -56,24 +54,19 @@ function adaptarError(err) {
 
 const asList = (data) => (Array.isArray(data) ? data : data?.items ?? [])
 
-/** GET /mi-billetera/tarjetas → [{ id, tipo, numero (últimos 4), titular, vencimiento }]  (nunca el código) */
+/** GET /mi-billetera/tarjetas → [{ id, tipo, marca, ultimos4, titular, vencimiento }] */
 export async function listarTarjetas() {
   const { data } = await http.get('/mi-billetera/tarjetas')
   return asList(data).map(adaptarTarjeta)
 }
 
-const toPayload = (v) => {
-  const numero = soloDigitos(v.numero)
-  return {
-    tipo: v.tipo,
-    // Al editar, si la persona no volvió a escribir el número completo, no se envía y el backend conserva el que tiene.
-    ...(numero.length >= 13 ? { numero } : {}),
-    titular: v.titular.trim(),
-    fecha_expiracion: normalizarVencimiento(v.vencimiento),
-    // Al editar sin CVV (no se devuelve), no se envía: el backend conserva el anterior.
-    ...(text(v.codigo) ? { codigo: text(v.codigo) } : {}),
-  }
-}
+const toPayload = (v) => ({
+  tipo: v.tipo,
+  marca: v.marca,
+  ultimos4: text(v.ultimos4),
+  titular: text(v.titular),
+  fecha_expiracion: normalizarVencimiento(v.vencimiento),
+})
 
 /** POST /mi-billetera/tarjetas */
 export async function crearTarjeta(values) {

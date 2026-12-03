@@ -4,6 +4,7 @@ Dinero en COP, enteros (igual que `vuelo.costo`).
 """
 import re
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
@@ -12,6 +13,9 @@ from app.modules.financiero.models import TipoTarjeta
 # Limite de seguridad para un saldo/monto simulado (evita desbordes y errores de digitacion).
 # Igual que el tope que ya usa el formulario de la billetera.
 MONTO_MAXIMO = 100_000_000
+
+MARCAS_TARJETA = ("Visa", "Mastercard", "American Express", "Discover", "Otra")
+MarcaTarjeta = Literal["Visa", "Mastercard", "American Express", "Discover", "Otra"]
 
 
 class BilleteraOut(BaseModel):
@@ -25,46 +29,6 @@ class AgregarSaldoRequest(BaseModel):
     id_tarjeta: int = Field(
         gt=0, description="Id de una tarjeta registrada y vigente del cliente (sin CVV)."
     )
-
-
-def _solo_digitos(v: str) -> str:
-    return re.sub(r"[\s-]", "", v)
-
-
-def validar_luhn(numero: str) -> bool:
-    """Algoritmo de Luhn (mod 10): valida el numero al dar de alta la tarjeta."""
-    digitos = [int(c) for c in _solo_digitos(numero) if c.isdigit()]
-    if not 13 <= len(digitos) <= 19:
-        return False
-    total = 0
-    duplicar_par = len(digitos) % 2 == 0
-    for indice, digito in enumerate(digitos):
-        if (indice % 2 == 0) == duplicar_par:
-            digito *= 2
-            if digito > 9:
-                digito -= 9
-        total += digito
-    return total % 10 == 0
-
-
-def marca_tarjeta(numero: str) -> str:
-    """Deriva la marca del numero (no se guarda en una columna aparte)."""
-    digits = _solo_digitos(numero)
-    if not digits:
-        return "Desconocida"
-    if digits.startswith("4"):
-        return "Visa"
-    if len(digits) >= 2 and 51 <= int(digits[:2]) <= 55:
-        return "Mastercard"
-    if len(digits) >= 4 and 2221 <= int(digits[:4]) <= 2720:
-        return "Mastercard"
-    if digits.startswith(("34", "37")):
-        return "American Express"
-    if digits.startswith("6011") or digits.startswith("65"):
-        return "Discover"
-    if len(digits) >= 3 and 644 <= int(digits[:3]) <= 649:
-        return "Discover"
-    return "Otra"
 
 
 def _normalizar_vencimiento(v: str) -> str:
@@ -84,25 +48,20 @@ def _normalizar_vencimiento(v: str) -> str:
 
 
 class _TarjetaCampos(BaseModel):
-    @field_validator("numero", check_fields=False)
+    @field_validator("ultimos4", check_fields=False)
     @classmethod
-    def _numero(cls, v: str | None) -> str | None:
+    def _ultimos4(cls, v: str | None) -> str | None:
         if v is None:
             return v
-        v = _solo_digitos(v)
-        if not re.fullmatch(r"\d{13,19}", v):
-            raise ValueError("El numero debe tener entre 13 y 19 digitos.")
-        if not validar_luhn(v):
-            raise ValueError("El numero de tarjeta no es valido (verificacion de Luhn).")
-        return v
+        limpio = v.strip()
+        if not re.fullmatch(r"\d{4}", limpio):
+            raise ValueError("Los ultimos 4 digitos deben ser exactamente 4 numeros.")
+        return limpio
 
     @field_validator("fecha_expiracion", check_fields=False)
     @classmethod
     def _vencimiento(cls, v: str | None) -> str | None:
         return None if v is None else _normalizar_vencimiento(v)
-
-    # Se elimina la validacion de `codigo` (CVV) por seguridad (C1).
-    # El campo ya no forma parte del modelo de datos.
 
     @field_validator("titular", check_fields=False)
     @classmethod
@@ -113,21 +72,27 @@ class _TarjetaCampos(BaseModel):
 
 
 class TarjetaCrear(_TarjetaCampos):
+    """Registro de tarjeta de demostracion: nunca recibe numero completo ni CVV."""
+
+    model_config = ConfigDict(extra="forbid")
+
     tipo: TipoTarjeta
-    numero: str = Field(description="13 a 19 digitos (se aceptan espacios o guiones).")
+    marca: MarcaTarjeta
+    ultimos4: str = Field(description="Exactamente 4 digitos de los ultimos cuatro numeros.")
     titular: str = Field(min_length=1, max_length=150)
     fecha_expiracion: str = Field(description="MM/AA o MM/AAAA; no puede estar vencida.")
-    # Se omite `codigo`: ya no se solicita ni se guarda (C1).
 
 
 class TarjetaEditar(_TarjetaCampos):
     """Todos los campos son opcionales: solo se cambia lo que se envia."""
 
+    model_config = ConfigDict(extra="forbid")
+
     tipo: TipoTarjeta | None = None
-    numero: str | None = None
+    marca: MarcaTarjeta | None = None
+    ultimos4: str | None = None
     titular: str | None = Field(default=None, max_length=150)
     fecha_expiracion: str | None = None
-    # Se omite `codigo`: no se edita por seguridad (C1).
 
 
 class TarjetaOut(BaseModel):
@@ -135,25 +100,15 @@ class TarjetaOut(BaseModel):
 
     id: int
     tipo: TipoTarjeta
+    marca: str
     titular: str
     fecha_expiracion: str
-    ultimos4: str  # últimos 4 dígitos (siempre devueltos, nunca el número completo)
-    numero: str = Field(exclude=True)  # se usa solo para derivar marca; nunca se devuelve
-
-    # NOTE: `numero` is deliberately excluded from the output schema
-    # (see Field(exclude=True) above). It is stored in the
-    # database for Luhn validation but never returned to the client.
+    ultimos4: str
 
     @computed_field
     @property
     def numero_enmascarado(self) -> str:
         return f"**** **** **** {self.ultimos4}"
-
-    @computed_field
-    @property
-    def marca(self) -> str:
-        """Marca derivada del numero: no se guarda ni se pide al usuario."""
-        return marca_tarjeta(self.numero)  # uses stored numero (full number)
 
 
 class ListaTarjetas(BaseModel):

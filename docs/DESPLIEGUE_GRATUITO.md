@@ -68,16 +68,26 @@ tabla `notificacion_pendiente`; un fallo de Brevo no tumba la compra.
 | `CORS_ORIGINS` | JSON exacto, p. ej. `["https://aerotiquetes.vercel.app"]` |
 
 `JWT_SECRET` lo genera Render. `APP_ENV=produccion` activa las validaciones estrictas:
-Brevo obligatorio, secretos de ejemplo prohibidos y CORS sin comodines locales.
+Brevo obligatorio, Supabase Storage obligatorio (`SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`),
+secretos de ejemplo prohibidos y CORS sin comodines locales.
 
-4. El arranque ejecuta `alembic upgrade head` y luego Uvicorn. Las migraciones existentes no se
-   modifican; `upgrade head` es idempotente.
+4. El arranque ejecuta `alembic upgrade head` y luego Uvicorn (`0.0.0.0:$PORT`). Las migraciones
+   existentes no se modifican; `upgrade head` es idempotente.
+   > **Importante (migración `027_tarjeta_solo_ultimos4_y_marca`):** si despliegas sobre una base
+   > de datos con tarjetas previas, esta migración infiere la marca, conserva `ultimos4` y **elimina
+   > permanentemente** la columna `numero` (el `downgrade` no puede recuperar los números
+   > originales). Genera un respaldo y pruébala antes en un entorno de pruebas.
 5. Comprueba `https://<servicio>.onrender.com/salud` → `{"estado":"ok"}`.
 
-> **Plan Free de Render:** el servicio se suspende tras ~15 minutos sin tráfico. Al despertar
-> tarda en arrancar y **las tareas periódicas se detienen mientras duerme** (liberación de
-> reservas vencidas, reintentos de correo y sincronización de estados). Se reanudan al volver a
-> arrancar; no se implementa ningún “keep-alive” artificial.
+> **Limitaciones de los planes gratuitos (sin disponibilidad 24/7 continua):**
+> - **Render Free:** suspende servicios inactivos (~15 min sin tráfico). Al despertar los tiempos
+>   de respuesta iniciales aumentan y **las tareas en segundo plano se detienen mientras el
+>   servicio está suspendido** (liberación de reservas vencidas, reintentos de correo y
+>   sincronización de estados).
+> - **Supabase Free:** tiene límites de almacenamiento, transferencia y actividad (pausa el
+>   proyecto tras inactividad prolongada).
+> - **Brevo Free:** tiene límites diarios de envío (300 correos/día).
+> No se promete disponibilidad continua ni funcionamiento 24/7.
 
 ---
 
@@ -115,8 +125,9 @@ también al arreglo JSON o usa el dominio de producción para la demo.
 2. Login del root con `ROOT_ID` + `ROOT_PASSWORD` (visible en el panel de Render).
 3. Crear un administrador: el correo debe llegar por Brevo.
 4. Registro de un cliente con foto: la imagen debe verse (URL firmada de Supabase).
-5. Compra/reserva: llega el código por correo; el pasabordo adjunto abre bien.
-6. Recargar una ruta interna del frontend en Vercel (no debe dar 404).
+5. Billetera demo: registrar una tarjeta solo con tipo, marca, últimos 4 dígitos, titular y vencimiento; recargar saldo simulado.
+6. Compra/reserva: llega el código por correo; el pasabordo adjunto abre bien.
+7. Recargar una ruta interna del frontend en Vercel (no debe dar 404) y verificar en la consola del navegador que no hay errores de CORS.
 
 ---
 

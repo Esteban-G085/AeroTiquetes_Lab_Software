@@ -9,7 +9,6 @@ Cada cambio de saldo deja un `MovimientoBilletera` de auditoria interna (no se e
 API: R19/R20 excluyen historial y comprobantes visibles para el cliente).
 """
 from datetime import date
-import re
 
 from fastapi import status
 from sqlalchemy import select, update
@@ -153,15 +152,10 @@ def _tarjeta_del_cliente(db: Session, id_cliente: int, id_tarjeta: int) -> Tarje
     return tarjeta
 
 
-def _ultimos4(numero: str) -> str:
-    """Extrae los últimos 4 dígitos de un número de tarjeta (solo digitos)."""
-    digitos = re.sub(r"\D", "", numero)
-    return digitos[-4:] if len(digitos) >= 4 else digitos
-
-
-def _exigir_numero_libre(db: Session, id_billetera: int, numero: str, excluir_id: int | None = None) -> None:
-    ultimos = _ultimos4(numero)
-    consulta = select(Tarjeta.id).where(Tarjeta.id_billetera == id_billetera, Tarjeta.ultimos4 == ultimos)
+def _exigir_ultimos4_libre(
+    db: Session, id_billetera: int, ultimos4: str, excluir_id: int | None = None
+) -> None:
+    consulta = select(Tarjeta.id).where(Tarjeta.id_billetera == id_billetera, Tarjeta.ultimos4 == ultimos4)
     if excluir_id is not None:
         consulta = consulta.where(Tarjeta.id != excluir_id)
     if db.scalar(consulta) is not None:
@@ -169,15 +163,13 @@ def _exigir_numero_libre(db: Session, id_billetera: int, numero: str, excluir_id
             "Ya registraste una tarjeta con esos últimos 4 dígitos.",
             status_code=status.HTTP_409_CONFLICT,
             code="tarjeta_duplicada",
-            fields={"numero": "Ya esta registrada con esos ultimos4."},
+            fields={"ultimos4": "Ya esta registrada con esos ultimos 4 digitos."},
         )
 
 
 def agregar_tarjeta(db: Session, id_cliente: int, datos: dict) -> Tarjeta:
     billetera = obtener_o_crear_billetera(db, id_cliente)
-    _exigir_numero_libre(db, billetera.id, datos["numero"])
-    # Calcular últimos 4 dígitos para almacenar y usar en unicidad
-    datos["ultimos4"] = _ultimos4(datos["numero"])
+    _exigir_ultimos4_libre(db, billetera.id, datos["ultimos4"])
     tarjeta = Tarjeta(id_billetera=billetera.id, **datos)
     db.add(tarjeta)
     db.commit()
@@ -187,10 +179,8 @@ def agregar_tarjeta(db: Session, id_cliente: int, datos: dict) -> Tarjeta:
 
 def editar_tarjeta(db: Session, id_cliente: int, id_tarjeta: int, cambios: dict) -> Tarjeta:
     tarjeta = _tarjeta_del_cliente(db, id_cliente, id_tarjeta)
-    if cambios.get("numero"):
-        _exigir_numero_libre(db, tarjeta.id_billetera, cambios["numero"], excluir_id=tarjeta.id)
-        # Actualizar ultimos4 si el número cambió
-        tarjeta.ultimos4 = _ultimos4(cambios["numero"])
+    if cambios.get("ultimos4"):
+        _exigir_ultimos4_libre(db, tarjeta.id_billetera, cambios["ultimos4"], excluir_id=tarjeta.id)
     for campo, valor in cambios.items():
         if valor is not None:
             setattr(tarjeta, campo, valor)

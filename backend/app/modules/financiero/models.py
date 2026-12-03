@@ -5,9 +5,9 @@ Modelos de Gestion financiera (HU10, B1-11): billetera virtual simulada y tarjet
 * El saldo es un entero en COP, igual que `vuelo.costo`; nunca negativo (CHECK).
 * `MovimientoBilletera` es una auditoria INTERNA (recargas, pagos y reintegros). No se expone
   en la API ni en la UI: R19/R20 siguen excluyendo historial y comprobantes para el cliente.
-* Las tarjetas guardan el numero completo, titular, vencimiento y codigo (R06, R10); es una
-  billetera SIMULADA, no hay pasarela de pago (R12, R13). Las respuestas de la API enmascaran
-  el numero y nunca devuelven el codigo.
+* Las tarjetas guardan unicamente tipo, marca, ultimos cuatro digitos, titular y vencimiento;
+  nunca se almacenan numeros completos ni codigos CVV. Es una billetera SIMULADA, no hay
+  pasarela de pago (R12, R13).
 """
 import enum
 from datetime import datetime, timezone
@@ -90,10 +90,10 @@ class Tarjeta(Base):
         ForeignKey("billetera.id", ondelete="CASCADE"), nullable=False, index=True
     )
     tipo: Mapped[TipoTarjeta] = mapped_column(Enum(TipoTarjeta, name="tipo_tarjeta"), nullable=False)
-    numero: Mapped[str] = mapped_column(String(19), nullable=False)  # solo digitos completos (validado con Luhn, no expuesto en API)
+    marca: Mapped[str] = mapped_column(String(30), nullable=False)
     ultimos4: Mapped[str] = mapped_column(String(4), nullable=False)  # últimos 4 dígitos para enmascaramiento único
     titular: Mapped[str] = mapped_column(String(150), nullable=False)
     fecha_expiracion: Mapped[str] = mapped_column(String(7), nullable=False)  # MM/AAAA
-    # Se elimina `codigo` (CVV) por seguridad (C1): ya no se guarda en la base de datos.
+    # Nunca se almacenan `numero` completo ni `codigo` (CVV) por seguridad.
 
     billetera: Mapped[Billetera] = relationship(back_populates="tarjetas")
