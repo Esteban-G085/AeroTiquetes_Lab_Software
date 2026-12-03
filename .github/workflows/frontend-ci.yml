@@ -20,6 +20,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      # Auditoría de dependencias npm (falla si hay vulnerabilidades moderadas o superiores)
+      - run: npm audit --audit-level=moderate
       - run: npm run lint
       - run: npm test
       # El build de produccion exige VITE_API_URL; en CI basta un valor de ejemplo.

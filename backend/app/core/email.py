@@ -23,6 +23,16 @@ logger = logging.getLogger("aerotiquetes.email")
 BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
 
 
+def _enmascarar_correo(correo: str) -> str:
+    """Devuelve el correo con la parte local enmascarada (solo logs, M4)."""
+    if "@" not in correo:
+        return correo
+    local, dominio = correo.rsplit("@", 1)
+    if len(local) <= 2:
+        return f"***@{dominio}"
+    return f"{local[0]}***@{dominio}"
+
+
 class CorreoError(Exception):
     """El SMTP no pudo entregar el mensaje (o no pudo negociar TLS obligatorio)."""
 
@@ -85,7 +95,7 @@ def _enviar_brevo(
             )
     except httpx.HTTPError as exc:
         raise CorreoError(f"No se pudo enviar el correo a {destinatario} por Brevo: {exc}") from exc
-    logger.info("Correo enviado a %s (Brevo)", destinatario)
+    logger.info("Correo enviado a %s (Brevo)", _enmascarar_correo(destinatario))
 
 
 def _enviar_smtp(
@@ -112,7 +122,7 @@ def _enviar_smtp(
                 if settings.SMTP_USER and settings.SMTP_PASSWORD:
                     smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
                 smtp.send_message(msg)
-            logger.info("Correo enviado a %s (SMTP_SSL)", destinatario)
+            logger.info("Correo enviado a %s (SMTP_SSL)", _enmascarar_correo(destinatario))
             return
 
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as smtp:
@@ -133,7 +143,7 @@ def _enviar_smtp(
             if settings.SMTP_USER and settings.SMTP_PASSWORD:
                 smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             smtp.send_message(msg)
-        logger.info("Correo enviado a %s (SMTP %s)", destinatario, settings.SMTP_PORT)
+        logger.info("Correo enviado a %s (SMTP %s)", _enmascarar_correo(destinatario), settings.SMTP_PORT)
     except (OSError, smtplib.SMTPException) as exc:
         raise CorreoError(f"No se pudo enviar el correo a {destinatario}: {exc}") from exc
 

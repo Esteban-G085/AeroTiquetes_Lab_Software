@@ -8,10 +8,12 @@ pasar por FastAPI y para mantener el router legible.
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile, status
 
+from app.core.config import get_settings
 from app.core.deps import CurrentUser, DbSession, require_roles
 from app.core.errors import AppError
+from app.core.rate_limit import rate_limite_login
 from app.modules.usuarios import service
 from app.modules.usuarios.models import RolNombre
 from app.modules.usuarios.schemas import (
@@ -34,13 +36,18 @@ from app.modules.usuarios.schemas import (
 
 router = APIRouter()
 
+settings = get_settings()
+
 
 # =========================================================================
 # /auth/*
 # =========================================================================
 
 @router.post("/auth/login", response_model=TokenResponse, tags=["Autenticacion"])
-def login(payload: LoginRequest, db: DbSession):
+def login(request: Request, payload: LoginRequest, db: DbSession):
+    # Rate limiting por IP (A1/M7): frena fuerza bruta en credenciales.
+    cliente_ip = request.client.host if request.client else "desconocido"
+    rate_limite_login(cliente_ip)
     usuario = service.autenticar(db, payload.identificador, payload.password)
     token = service.generar_token(usuario)
     return TokenResponse(
@@ -69,34 +76,43 @@ def registro_cliente(
     telefono: Annotated[str | None, Form()] = None,
     imagen: Annotated[UploadFile | None, File()] = None,
 ):
+    # 1) Valida el formulario ANTES de tocar el disco (A3: unicidad y campos
+    #    primero, guarda la imagen solo si todo es valido).
+    datos_formulario = dict(
+        dni=dni,
+        nombres=nombres,
+        apellidos=apellidos,
+        fecha_nacimiento=fecha_nacimiento,
+        lugar_nacimiento=lugar_nacimiento,
+        direccion_facturacion=direccion_facturacion,
+        pais_facturacion=pais_facturacion,
+        departamento_facturacion=departamento_facturacion,
+        ciudad_facturacion=ciudad_facturacion,
+        genero=genero,
+        correo=correo,
+        usuario=usuario,
+        password=password,
+        telefono=telefono,
+    )
+    validado = validar_formulario(RegistroClienteRequest, datos_formulario)
+
+    # 2) Lee y valida la imagen (magic bytes, tamaño) solo si el formulario esta bien.
     contenido = imagen.file.read() if imagen is not None else None
     if imagen is not None:
         imagen.file.seek(0)
     ruta_imagen = service.guardar_imagen_perfil(imagen, contenido)
 
-    # Se revalida con el schema (no solo con la coercion de tipos de Form)
-    # para que reglas como "fecha de nacimiento no futura" tambien se
-    # apliquen aqui.
-    validado = validar_formulario(
-        RegistroClienteRequest,
-        dict(
-            dni=dni,
-            nombres=nombres,
-            apellidos=apellidos,
-            fecha_nacimiento=fecha_nacimiento,
-            lugar_nacimiento=lugar_nacimiento,
-            direccion_facturacion=direccion_facturacion,
-            pais_facturacion=pais_facturacion,
-            departamento_facturacion=departamento_facturacion,
-            ciudad_facturacion=ciudad_facturacion,
-            genero=genero,
-            correo=correo,
-            usuario=usuario,
-            password=password,
-            telefono=telefono,
-        ),
-    )
-    nuevo = service.registrar_cliente(db, validado.model_dump(), ruta_imagen)
+    try:
+        nuevo = service.registrar_cliente(db, validado.model_dump(), ruta_imagen)
+    except Exception:
+        # Limpia la imagen ya guardada si el alta falla (A3: no dejar archivos huérfanos).
+        if ruta_imagen and not settings.supabase_configurado:
+            import os as _os
+            try:
+                _os.remove(ruta_imagen)
+            except OSError:
+                pass
+        raise
     return UsuarioPublico.model_validate(nuevo)
 
 
@@ -133,32 +149,42 @@ def completar_registro_administrador(
     telefono: Annotated[str | None, Form()] = None,
     imagen: Annotated[UploadFile | None, File()] = None,
 ):
+    # 1) Valida el formulario ANTES de tocar el disco (A3).
+    datos_formulario = dict(
+        token=token,
+        dni=dni,
+        nombres=nombres,
+        apellidos=apellidos,
+        fecha_nacimiento=fecha_nacimiento,
+        lugar_nacimiento=lugar_nacimiento,
+        direccion_facturacion=direccion_facturacion,
+        pais_facturacion=pais_facturacion,
+        departamento_facturacion=departamento_facturacion,
+        ciudad_facturacion=ciudad_facturacion,
+        genero=genero,
+        correo=correo,
+        usuario=usuario,
+        password=password,
+        telefono=telefono,
+    )
+    validado = validar_formulario(CompletarRegistroAdminRequest, datos_formulario)
+
+    # 2) Lee y valida la imagen solo si el formulario esta bien.
     contenido = imagen.file.read() if imagen is not None else None
     if imagen is not None:
         imagen.file.seek(0)
     ruta_imagen = service.guardar_imagen_perfil(imagen, contenido)
 
-    validado = validar_formulario(
-        CompletarRegistroAdminRequest,
-        dict(
-            token=token,
-            dni=dni,
-            nombres=nombres,
-            apellidos=apellidos,
-            fecha_nacimiento=fecha_nacimiento,
-            lugar_nacimiento=lugar_nacimiento,
-            direccion_facturacion=direccion_facturacion,
-            pais_facturacion=pais_facturacion,
-            departamento_facturacion=departamento_facturacion,
-            ciudad_facturacion=ciudad_facturacion,
-            genero=genero,
-            correo=correo,
-            usuario=usuario,
-            password=password,
-            telefono=telefono,
-        ),
-    )
-    actualizado = service.completar_registro_administrador(db, validado.model_dump(), ruta_imagen)
+    try:
+        actualizado = service.completar_registro_administrador(db, validado.model_dump(), ruta_imagen)
+    except Exception:
+        if ruta_imagen and not settings.supabase_configurado:
+            import os as _os
+            try:
+                _os.remove(ruta_imagen)
+            except OSError:
+                pass
+        raise
     return UsuarioPublico.model_validate(actualizado)
 
 
@@ -221,13 +247,7 @@ def actualizar_mi_perfil(
     validado = validar_formulario(PerfilUpdate, datos)
     cambios = validado.model_dump(exclude_unset=True)
 
-    contenido = imagen.file.read() if imagen is not None else None
-    if imagen is not None:
-        imagen.file.seek(0)
-    ruta_imagen = service.guardar_imagen_perfil(imagen, contenido)
-
-    # Primero el cambio de correo (si la contrasena es incorrecta se rechaza todo
-    # antes de guardar nada), luego los datos del perfil.
+    # Valida el cambio de correo ANTES de guardar la imagen (A3).
     if correo_nuevo and correo_nuevo.strip():
         if not password_actual:
             raise AppError(
@@ -242,7 +262,22 @@ def actualizar_mi_perfil(
         service.solicitar_cambio_correo(db, usuario_actual, solicitud.correo_nuevo, solicitud.password_actual)
         response.status_code = status.HTTP_202_ACCEPTED
 
-    actualizado = service.actualizar_perfil(db, usuario_actual, cambios, ruta_imagen)
+    # Lee y valida la imagen (magic bytes, tamaño) solo ahora que todo valido.
+    contenido = imagen.file.read() if imagen is not None else None
+    if imagen is not None:
+        imagen.file.seek(0)
+    ruta_imagen = service.guardar_imagen_perfil(imagen, contenido)
+
+    try:
+        actualizado = service.actualizar_perfil(db, usuario_actual, cambios, ruta_imagen)
+    except Exception:
+        if ruta_imagen and not settings.supabase_configurado:
+            import os as _os
+            try:
+                _os.remove(ruta_imagen)
+            except OSError:
+                pass
+        raise
     return PerfilResponse.model_validate(actualizado)
 
 

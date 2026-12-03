@@ -62,6 +62,16 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="no_autenticado",
         )
+
+    # Revocación (A2): el claim token_version debe coincidir con el del usuario.
+    # Los tokens antiguos sin el claim se tratan como versión 0 para compatibilidad.
+    token_version_en_payload = payload.get("token_version", 0)
+    if int(token_version_en_payload) != usuario.token_version:
+        raise AppError(
+            "El token ha sido revocado (versión desincronizada). Inicia sesión de nuevo.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="token_revocado",
+        )
     return usuario
 
 

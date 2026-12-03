@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     # de salida conserva el correo para reintentarlo) en vez de enviar en claro.
     SMTP_USE_TLS: bool = True
     SMTP_USE_SSL: bool = False
-    SMTP_FORCE_TLS: bool = False
+    SMTP_FORCE_TLS: bool = True
 
     # --- Correo por API (Brevo) ---
     # "smtp" en desarrollo (Gmail/Mailpit). En produccion se exige "brevo":

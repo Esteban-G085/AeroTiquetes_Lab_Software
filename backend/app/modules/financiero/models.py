@@ -81,16 +81,19 @@ class MovimientoBilletera(Base):
 
 class Tarjeta(Base):
     __tablename__ = "tarjeta"
-    __table_args__ = (UniqueConstraint("id_billetera", "numero", name="uq_tarjeta_billetera_numero"),)
+    __table_args__ = (
+        UniqueConstraint("id_billetera", "ultimos4", name="uq_tarjeta_unica"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     id_billetera: Mapped[int] = mapped_column(
         ForeignKey("billetera.id", ondelete="CASCADE"), nullable=False, index=True
     )
     tipo: Mapped[TipoTarjeta] = mapped_column(Enum(TipoTarjeta, name="tipo_tarjeta"), nullable=False)
-    numero: Mapped[str] = mapped_column(String(19), nullable=False)  # solo digitos
+    numero: Mapped[str] = mapped_column(String(19), nullable=False)  # solo digitos completos (validado con Luhn, no expuesto en API)
+    ultimos4: Mapped[str] = mapped_column(String(4), nullable=False)  # últimos 4 dígitos para enmascaramiento único
     titular: Mapped[str] = mapped_column(String(150), nullable=False)
     fecha_expiracion: Mapped[str] = mapped_column(String(7), nullable=False)  # MM/AAAA
-    codigo: Mapped[str] = mapped_column(String(4), nullable=False)
+    # Se elimina `codigo` (CVV) por seguridad (C1): ya no se guarda en la base de datos.
 
     billetera: Mapped[Billetera] = relationship(back_populates="tarjetas")

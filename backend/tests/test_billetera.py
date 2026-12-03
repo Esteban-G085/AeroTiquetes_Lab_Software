@@ -70,9 +70,12 @@ def test_agregar_listar_editar_y_eliminar_tarjeta(client, cab, db_session):
     assert t["ultimos4"] == "1111" and t["numero_enmascarado"] == "**** **** **** 1111"
     assert "numero" not in t and "codigo" not in t  # nunca se devuelven completos
 
-    # R10: en la base de datos si se guarda la informacion completa
+    # R10: en la base de datos se guarda la informacion completa (numero para Luhn)
+    # pero nunca se devuelve en la API; el CVV (codigo) ya no se guarda (C1).
     fila = db_session.get(Tarjeta, t["id"])
-    assert fila.numero == "4111111111111111" and fila.codigo == "123"
+    assert fila.numero == "4111111111111111"
+    assert fila.ultimos4 == "1111"
+    assert not hasattr(fila, "codigo")  # el CVV se elimino de la modelo
 
     lista = client.get("/mi-billetera/tarjetas", headers=cab).json()["items"]
     assert [x["id"] for x in lista] == [t["id"]]
@@ -103,7 +106,6 @@ def test_no_se_repite_el_numero_de_tarjeta_del_mismo_cliente(client, cab):
     "campo,valor",
     [
         ("numero", "1234"), ("numero", "4111-1111-abcd-1234"), ("numero", "4111111111111234"),
-        ("codigo", "12"), ("codigo", "12a"),
         ("fecha_expiracion", "13/2099"), ("fecha_expiracion", "01/2020"), ("fecha_expiracion", "2099-12"),
         ("titular", "   "), ("tipo", "prepago"),
     ],

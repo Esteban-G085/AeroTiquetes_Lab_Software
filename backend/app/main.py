@@ -13,7 +13,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -151,6 +151,12 @@ async def lifespan(app: FastAPI):
         ciclo_correos.cancel()
 
 
+# En produccion se deshabilitan /docs, /redoc y /openapi.json para no exponer
+# el contrato de la API (M1/M3). En desarrollo estan disponibles normalmente.
+_docs_url = None if settings.es_produccion else "/docs"
+_redoc_url = None if settings.es_produccion else "/redoc"
+_openapi_url = None if settings.es_produccion else "/openapi.json"
+
 app = FastAPI(
     title="AeroTiquetes API",
     description=(
@@ -160,6 +166,9 @@ app = FastAPI(
     ),
     version="0.1.0",
     lifespan=lifespan,
+    docs_url=_docs_url,
+    redoc_url=_redoc_url,
+    openapi_url=_openapi_url,
 )
 
 # Origenes permitidos: los configurados mas la URL del front (evita duplicar el
@@ -181,6 +190,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# Cabeceras de seguridad (M8): se añaden a todas las respuestas.
+@app.middleware("http")
+async def cabeceras_seguridad(request: Request, call_next):
+    respuesta: Response = await call_next(request)
+    respuesta.headers["X-Content-Type-Options"] = "nosniff"
+    respuesta.headers["X-Frame-Options"] = "DENY"
+    respuesta.headers["Referrer-Policy"] = "no-referrer"
+    if settings.es_produccion:
+        respuesta.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return respuesta
+
+
 register_error_handlers(app)
 
 # En un despliegue limpio la carpeta puede no existir todavia; StaticFiles falla
@@ -188,8 +210,8 @@ register_error_handlers(app)
 os.makedirs("static", exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-# Cada modulo expone su propio router; se montan todos bajo el mismo app para
-# que /docs y /openapi.json reflejen el contrato completo (B1-00 / B2-00).
+# Cada modulo expone su propio router; se montan todos bajo el mismo app.
+# En produccion /docs y /openapi.json están deshabilitados (M1/M3).
 app.include_router(usuarios_router)
 app.include_router(vuelos_router)
 app.include_router(busqueda_router)
