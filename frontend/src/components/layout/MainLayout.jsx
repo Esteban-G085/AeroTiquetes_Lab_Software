@@ -8,10 +8,10 @@ import CartButton from './CartButton'
 import Footer from './Footer'
 import { useDocumentTitle } from './useDocumentTitle'
 
-// Nombre visible: el backend decide qué campos manda; se prueban los más probables.
+// Nombre visible: el backend decide quÃƒÂ© campos manda; se prueban los mÃ¡s probables.
 const displayName = (user) => user?.nombres ?? user?.nombre ?? user?.usuario ?? 'Mi cuenta'
 
-/** Layout con cabecera y pie (la mayoría de pantallas). */
+/** Layout con cabecera y pie (la mayorÃ­a de pantallas). */
 export default function MainLayout() {
   const { rol, user, isAuthenticated, logout } = useAuth()
   useDocumentTitle()
