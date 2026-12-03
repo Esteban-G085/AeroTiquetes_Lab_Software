@@ -1,5 +1,5 @@
 # --- Framework y servidor ---
-fastapi==0.115.6
+fastapi==0.116.1
 uvicorn[standard]==0.34.0
 
 # --- Datos y validacion ---
@@ -7,14 +7,14 @@ sqlalchemy==2.0.36
 pydantic==2.10.4
 pydantic-settings==2.7.0
 email-validator==2.2.0
-python-multipart==0.0.20
+python-multipart==0.0.31
 
 # --- Base de datos ---
 psycopg[binary]==3.2.3
 alembic==1.14.0
 
 # --- Seguridad ---
-python-jose[cryptography]==3.3.0
+python-jose[cryptography]==3.4.0
 bcrypt==4.2.1
 
 # --- Integraciones HTTP (Brevo API y Supabase Storage) ---
@@ -27,4 +27,4 @@ reportlab>=4.2,<6
 tzdata==2024.2
 
 # --- Tests ---
-pytest==8.3.4
+pytest==9.0.3
