@@ -7,7 +7,7 @@ IMPORTANTE:
 - `downgrade()` NO puede recuperar los numeros originales; solo restaura la columna `numero`
   como nullable sin datos ficticios y elimina `marca`.
 
-Revision ID: 027_tarjeta_solo_ultimos4_y_marca
+Revision ID: 027_tarjeta_ultimos4_marca
 Revises: e7b6e95c8062
 Create Date: 2026-12-02
 """
@@ -17,7 +17,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "027_tarjeta_solo_ultimos4_y_marca"
+revision: str = "027_tarjeta_ultimos4_marca"
 down_revision: Union[str, None] = "e7b6e95c8062"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
