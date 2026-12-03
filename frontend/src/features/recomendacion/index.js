@@ -1,6 +1,6 @@
 import { lazy } from 'react'
 import { ROLES } from '@/config/roles'
-import ChatWidget from '@/features/recomendacion'
+import ChatWidget from './components/ChatWidget'
 
 // F1 — módulo Recomendación y Chatbot (Sprint 4: F1-24 … F1-26, HU43-HU46).
 // Solo cliente: root y administrador no ven recomendaciones ni chatbot (D5).
