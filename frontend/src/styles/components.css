@@ -233,9 +233,10 @@
 .at-flight__details { margin-top: 1rem; padding-top: .85rem; border-top: 1px dashed var(--at-line); color: var(--at-muted); font-size: var(--at-text-sm); }
 
 .at-flight__buy { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: .75rem; min-width: 12.5rem; padding: 1.25rem 1.5rem; background: var(--at-surface-2); border-left: 1px dashed var(--at-line); border-radius: 0 var(--at-radius-lg) var(--at-radius-lg) 0; text-align: center; }
-.at-flight__price { display: grid; gap: .05rem; }
+.at-flight__price { display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
 .at-flight__from, .at-flight__note { color: var(--at-muted); font-size: var(--at-text-xs); }
-.at-flight__amount { font-family: var(--at-font-display); font-size: 1.85rem; font-weight: 600; line-height: 1.1; color: var(--at-blue-800); font-variant-numeric: lining-nums tabular-nums; }
+.at-flight__old { color: var(--at-muted); font-size: var(--at-text-sm); text-decoration: line-through; text-decoration-thickness: 1px; }
+.at-flight__amount { font-family: var(--at-font-display); font-size: 1.85rem; font-weight: 600; line-height: 1.1; color: var(--at-blue-800); font-variant-numeric: lining-nums tabular-nums; overflow-wrap: anywhere; }
 .at-flight__avail { color: var(--at-warning-ink); font-size: var(--at-text-xs); font-weight: 600; }
 
 @media (max-width: 767.98px) {
@@ -246,7 +247,10 @@
   .at-flight__buy { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; min-width: 0; padding: .9rem 1.1rem 1.1rem; border-left: 0; border-top: 1px dashed var(--at-line); border-radius: 0 0 var(--at-radius-lg) var(--at-radius-lg); text-align: left; }
   .at-flight__avail { flex: 1 1 auto; text-align: right; }
   .at-flight__buy > .btn { flex: 1 1 100%; }   /* la acción ocupa su propia fila: nunca se sale de la tarjeta */
-  .at-flight__amount { font-size: 1.5rem; }
+  .at-flight__price { align-items: flex-start; }
+  .at-flight__old { order: 1; }
+  .at-flight__amount { order: 2; font-size: 1.5rem; }
+  .at-flight__note { order: 3; }
 }
 
 .at-stepper { display: flex; gap: .5rem; list-style: none; margin: 0; padding: 0; counter-reset: step; }
@@ -303,6 +307,3 @@
 .at-filters__btn { padding: .4rem .95rem; border: 1px solid var(--at-line-strong); border-radius: var(--at-radius-pill); background: #fff; color: var(--at-ink); font-size: var(--at-text-sm); font-weight: 600; }
 .at-filters__btn:hover { border-color: var(--at-blue-600); }
 .at-filters__btn.is-active { background: var(--at-blue-600); border-color: var(--at-blue-600); color: #fff; }
-
-
-.at-flight__old { display: block; color: var(--at-muted); font-size: var(--at-text-sm); }

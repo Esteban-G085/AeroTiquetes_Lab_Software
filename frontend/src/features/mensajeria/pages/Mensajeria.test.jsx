@@ -159,6 +159,7 @@ describe('AdminMensajesPage — bandeja, hilo y cierre (HU33)', () => {
     expect(await screen.findByRole('region', { name: 'Chat: Consulta sobre reserva' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Todos' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Chat: Consulta sobre reserva' })).not.toBeInTheDocument())
+    await waitFor(() => expect(api.listarMensajesAdmin).toHaveBeenLastCalledWith({ motivo: '', estado: 'cerrado', sin_responder: false, pagina: 1, tamano: 50 }))
   })
 
   it('filtra por motivo, estado y sin responder', async () => {
@@ -167,6 +168,17 @@ describe('AdminMensajesPage — bandeja, hilo y cierre (HU33)', () => {
     await waitFor(() => expect(api.listarMensajesAdmin).toHaveBeenLastCalledWith({ motivo: '', estado: '', sin_responder: true, pagina: 1, tamano: 50 }))
     await userEvent.selectOptions(screen.getByLabelText('Filtrar por motivo'), 'consulta')
     await waitFor(() => expect(api.listarMensajesAdmin).toHaveBeenLastCalledWith({ motivo: 'consulta', estado: '', sin_responder: true, pagina: 1, tamano: 50 }))
+  })
+
+  it('si fallan los contadores avisa y permite reintentar', async () => {
+    api.obtenerEstadisticasBandeja
+      .mockRejectedValueOnce(new Error('fallo de red'))
+      .mockResolvedValue({ total: 2, abiertos: 1, cerrados: 1, sin_responder: 1, respondidos: 1 })
+    await open()
+    expect(await screen.findByText(/No pudimos cargar los contadores/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    await waitFor(() => expect(screen.getByText('Total')).toBeInTheDocument())
+    expect(screen.queryByText(/No pudimos cargar los contadores/)).not.toBeInTheDocument()
   })
 
   it('responde dentro del hilo y recarga la bandeja', async () => {

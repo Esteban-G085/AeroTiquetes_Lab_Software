@@ -54,6 +54,12 @@ describe('evaluarCheckin', () => {
   it('con `checkin_en` el check-in ya está hecho (D2: el estado sigue siendo comprado)', () => {
     expect(evaluarCheckin(t({ checkin_en: '2027-03-11T20:00:00Z' }), s - 10 * H)).toMatchObject({ puede: false, hecho: true })
   })
+  it('una fecha de salida inválida no se confunde con «el check-in ya cerró»', () => {
+    const r = evaluarCheckin(t({ vuelo: { salida: 'no-es-fecha', estado: 'programado' } }), s)
+    expect(r.puede).toBe(false)
+    expect(r.ventana.estado).toBe('desconocida')
+    expect(r.motivo).toMatch(/fecha de salida/)
+  })
 })
 
 describe('cambio de silla (HU37: un solo cambio, antes del check-in)', () => {

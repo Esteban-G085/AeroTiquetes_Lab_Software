@@ -221,6 +221,14 @@ describe('Check-in rápido, sin sesión (HU35 / HU38)', () => {
     expect(screen.getByLabelText('Código de reserva')).toBeInTheDocument()
   })
 
+  it('un formato inválido (422) se explica distinto de «no existe»', async () => {
+    api.validarRapido.mockRejectedValue(new ApiError({ status: 422, message: 'x' }))
+    await abrir()
+    await buscar()
+    expect(await screen.findByText(/Revisa el formato del código de reserva y del documento/)).toBeInTheDocument()
+    expect(screen.queryByText(/No encontramos un tiquete/)).not.toBeInTheDocument()
+  })
+
   it('las mismas reglas de ventana y de pago que el check-in con sesión', async () => {
     api.validarRapido.mockResolvedValue(tiquete({}, { salida: en(24 * 4), llegada: en(24 * 4 + 1) }))
     await abrir()

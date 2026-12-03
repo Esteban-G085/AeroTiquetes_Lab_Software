@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EmptyState, ErrorState } from '@/components/feedback'
-import { Badge, Button, Card } from '@/components/ui'
-import { PageHeader } from '@/components/layout'
+import { Badge, Button } from '@/components/ui'
+import { BackLink, PageHeader } from '@/components/layout'
 import { FlightCard } from '@/components/travel'
 import { ROLES } from '@/config/roles'
 import { useAuth } from '@/context/AuthContext'
 import { formatDate, formatTime } from '@/utils/format'
 import { listarRecomendaciones } from '../api'
+import { adaptarRecomendacion } from '../adaptadores'
 import { etiquetaRecomendacion, esPersonalizada, validarLimite } from '../rules'
 import '../recomendacion.css'
 
@@ -84,9 +85,9 @@ export default function RecomendacionesPage() {
             }
             actions={
               esCliente && (
-                <Button as={Link} to="/" variant="primary">
+                <Link to="/" className="btn btn-primary">
                   Ir al buscador
-                </Button>
+                </Link>
               )
             }
           />
@@ -95,7 +96,8 @@ export default function RecomendacionesPage() {
         {status === 'ready' && items.length > 0 && (
           <section aria-label="Lista de recomendaciones">
             <div className="rec-grid">
-              {items.map((item) => {
+              {items.map((fila) => {
+                const item = adaptarRecomendacion(fila)
                 const v = item.vuelo
                 const tienePromo = v.promocion?.porcentaje && v.promocion.porcentaje > 0
                 const precioOriginal = tienePromo ? v.costo : null
@@ -106,8 +108,8 @@ export default function RecomendacionesPage() {
                 const detalle = motivos.length > 0 ? `Basado en ${motivos.join(' y ')}.` : undefined
 
                 return (
-                  <article key={v.id} className="rec-card" aria-labelledby={`rec-titulo-${v.id}`}>
-                    <Card as="section" className="rec-card__body">
+                  <article key={v.id} className="rec-card">
+                    <div className="rec-card__body">
                       <div className="rec-card__meta">
                         <Badge tone={personalizada ? 'success' : 'neutral'}>
                           {item.motivo}
@@ -120,39 +122,36 @@ export default function RecomendacionesPage() {
                         codigo={v.codigo}
                         origen={{ ciudad: v.origen?.ciudad || '', codigo: v.origen?.codigo || '' }}
                         destino={{ ciudad: v.destino?.ciudad || '', codigo: v.destino?.codigo || '' }}
-                        salida={v.salida_utc}
-                        llegada={v.llegada_utc}
-                        salidaZona={v.origen?.zona_horaria || 'America/Bogota'}
-                        llegadaZona={v.destino?.zona_horaria || 'America/Bogota'}
+                        salida={v.salida}
+                        llegada={v.llegada}
+                        salidaZona={v.salida_zona || 'America/Bogota'}
+                        llegadaZona={v.llegada_zona || 'America/Bogota'}
                         duracionMin={v.duracion_min}
-                        precio={v.precio_efectivo ?? v.costo_efectivo ?? v.costo ?? 0}
+                        precio={v.precio}
                         precioOriginal={precioOriginal}
                         moneda="COP"
-                        etiqueta={personalizada ? item.motivo : undefined}
                         detalles={detalle}
                         action={
-                          <Button
-                            as={Link}
+                          <Link
                             to={`/vuelos/${v.id}`}
-                            variant="primary"
-                            size="sm"
-                            className="rec-card__ver"
+                            className="btn btn-primary btn-sm rec-card__ver"
                           >
                             Ver vuelo
-                          </Button>
+                          </Link>
                         }
                       />
 
                       <div className="rec-card__footer">
                         <p className="rec-card__fecha">
-                          Sale el {formatDate(v.salida_utc, v.origen?.zona_horaria || 'America/Bogota')} a las{' '}
-                          {formatTime(v.salida_utc, v.origen?.zona_horaria || 'America/Bogota')}
+                          <span className="rec-card__fecha-label">Salida</span>
+                          {formatDate(v.salida, v.salida_zona || 'America/Bogota')} ·{' '}
+                          {formatTime(v.salida, v.salida_zona || 'America/Bogota')}
                         </p>
                         {v.tiquetes_vendidos != null && (
-                          <span className="rec-card__cupos">{v.tiquetes_vendidos} tiquete{v.tiquetes_vendidos !== 1 ? 's' : ''} vendidos</span>
+                          <span className="rec-card__cupos">{v.tiquetes_vendidos} tiquete{v.tiquetes_vendidos !== 1 ? 's' : ''} vendido{v.tiquetes_vendidos !== 1 ? 's' : ''}</span>
                         )}
                       </div>
-                    </Card>
+                    </div>
                   </article>
                 )
               })}

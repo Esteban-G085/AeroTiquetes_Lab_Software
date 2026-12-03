@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Badge, Button } from '@/components/ui'
-import { formatPrice, formatRemaining } from '@/utils/format'
+import { formatDateTime, formatPrice, formatRemaining } from '@/utils/format'
+import { ventanaCheckin } from '@/features/tiquetes'
 import { ESTADOS_COMPRA, ESTADOS_RESERVA, claseLabel, msRestantesReserva, puedeCancelarCompra, precioParaClase, sillaDe } from '../rules'
 import { TramoLinea } from './ResumenViaje'
 
@@ -36,21 +37,31 @@ export default function HistorialCard({ kind, item, now, onCancelar, onPagar, on
       </p>
 
       <ul className="co-hist__tickets">
-        {item.tiquetes.map((t) => (
-          <li key={t.id} className="co-hist__ticket">
-            <span className="co-hist__who">{t.viajero.nombres} {t.viajero.apellidos}</span>
-            <span className="at-mono co-hist__code">{t.codigo_reserva}</span>
-            {sillaDe(t) ? <span className="co-hist__seat">Silla {sillaDe(t)}</span> : null}
-            <span className="co-hist__tools">
-              {t.decision_cancelacion === 'pendiente' && <Badge tone="warning">Vuelo cancelado · decisión pendiente</Badge>}
-              {esCompra && activa && t.checkin_en && <Badge tone="success">Check-in hecho</Badge>}
-              {esCompra && activa && !t.checkin_en && (
-                <Link to={`/tiquetes/${t.id}/check-in`} className="btn btn-outline-primary btn-sm" aria-label={`Check-in de ${t.viajero.nombres}, código ${t.codigo_reserva}`}>Check-in</Link>
-              )}
-              <Button variant="ghost" size="sm" aria-label={`Ver detalle del tiquete ${t.codigo_reserva}`} onClick={() => onDetalle(item, t)}>Ver detalle</Button>
-            </span>
-          </li>
-        ))}
+        {item.tiquetes.map((t) => {
+          // Solo se ofrece el enlace dentro de la ventana: antes, el botón llevaba a un 409 explicable pero evitable.
+          const ventana = esCompra && activa && !t.checkin_en ? ventanaCheckin(item.vuelo.salida, now) : null
+          return (
+            <li key={t.id} className="co-hist__ticket">
+              <span className="co-hist__who">{t.viajero.nombres} {t.viajero.apellidos}</span>
+              <span className="at-mono co-hist__code">{t.codigo_reserva}</span>
+              {sillaDe(t) ? <span className="co-hist__seat">Silla {sillaDe(t)}</span> : null}
+              <span className="co-hist__tools">
+                {t.decision_cancelacion === 'pendiente' && <Badge tone="warning">Vuelo cancelado · decisión pendiente</Badge>}
+                {esCompra && activa && t.checkin_en && <Badge tone="success">Check-in hecho</Badge>}
+                {esCompra && activa && !t.checkin_en && (
+                  ventana?.estado === 'abierta'
+                    ? <Link to={`/tiquetes/${t.id}/check-in`} className="btn btn-outline-primary btn-sm" aria-label={`Check-in de ${t.viajero.nombres}, código ${t.codigo_reserva}`}>Check-in</Link>
+                    : <span className="co-hist__note">
+                      {ventana?.estado === 'antes'
+                        ? `Check-in desde el ${formatDateTime(ventana.abre, item.vuelo.salida_zona)}.`
+                        : 'El check-in ya cerró.'}
+                    </span>
+                )}
+                <Button variant="ghost" size="sm" aria-label={`Ver detalle del tiquete ${t.codigo_reserva}`} onClick={() => onDetalle(item, t)}>Ver detalle</Button>
+              </span>
+            </li>
+          )
+        })}
       </ul>
 
       {activa && (

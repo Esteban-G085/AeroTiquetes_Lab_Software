@@ -78,6 +78,26 @@ def get_current_user(
 CurrentUser = Annotated[object, Depends(get_current_user)]
 
 
+def get_current_user_optional(
+    db: DbSession,
+    credenciales: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
+):
+    """Usuario autenticado si llega un token valido; `None` si no hay token o ya no sirve.
+
+    Lo usan endpoints publicos que pueden dar una respuesta mas precisa cuando quien
+    pregunta es el dueno del recurso (por ejemplo, el check-in rapido con sesion), sin
+    romper el acceso de visitantes."""
+    if credenciales is None or not credenciales.credentials:
+        return None
+    try:
+        return get_current_user(db, credenciales)
+    except AppError:
+        return None
+
+
+CurrentUserOptional = Annotated[object | None, Depends(get_current_user_optional)]
+
+
 def require_roles(*roles_permitidos: str):
     """Fabrica de dependencias: `Depends(require_roles("root", "administrador"))`.
 

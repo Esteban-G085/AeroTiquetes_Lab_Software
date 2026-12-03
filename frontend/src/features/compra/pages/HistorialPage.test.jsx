@@ -10,7 +10,7 @@ const H = 3_600_000
 const en = (horas) => new Date(Date.now() + horas * H).toISOString()
 const viajero = { nombres: 'Ana María', apellidos: 'Gómez', documento: 'A12345' }
 const tiquete = (id, codigo, extra = {}) => ({ id, codigo_reserva: codigo, numero_silla: 34, checkin_en: null, viajero, ...extra })
-const compra = (id, extra = {}) => ({ id, vuelo: { ...VUELO_EJEMPLO, salida: en(30), llegada: en(31) }, clase: 'economica', estado: 'confirmada', total: 250000, tiquetes: [tiquete(1, 'AB12CD')], ...extra })
+const compra = (id, extra = {}) => ({ id, vuelo: { ...VUELO_EJEMPLO, salida: en(10), llegada: en(11) }, clase: 'economica', estado: 'confirmada', total: 250000, tiquetes: [tiquete(1, 'AB12CD')], ...extra })
 const reserva = (id, extra = {}) => ({
   id, vuelo: { ...VUELO_EJEMPLO, salida: en(72), llegada: en(73) }, clase: 'economica', estado: 'activa', expira_en: en(5),
   tiquetes: [tiquete(9, 'ZZ99XX')], ...extra,
@@ -45,6 +45,12 @@ describe('HistorialPage (HU9)', () => {
     expect(screen.getByRole('link', { name: /Check-in de Ana María, código AB12CD/ })).toHaveAttribute('href', '/tiquetes/1/check-in')
     expect(screen.getByRole('button', { name: 'Ver detalle del tiquete AB12CD' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancelar compra' })).toBeInTheDocument()
+  })
+
+  it('antes de las 24 h no ofrece el enlace de check-in y dice desde cuándo estará disponible', async () => {
+    await open({ compras: [compra(1, { vuelo: { ...VUELO_EJEMPLO, salida: en(48), llegada: en(49) } })], reservas: [] })
+    expect(await screen.findByText(/Check-in desde el/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Check-in de/ })).not.toBeInTheDocument()
   })
 
   it('D12: con el check-in hecho ya no se puede cancelar la compra y se explica por qué', async () => {

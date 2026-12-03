@@ -20,7 +20,7 @@ Administrador:
 """
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Request, Response
 
-from app.core.deps import DbSession, require_roles
+from app.core.deps import DbSession, get_current_user_optional, require_roles
 from app.core.rate_limit import rate_limite_checkin_rapido
 from app.modules.compras.schemas import PasabordoOut, TiqueteOut
 from app.modules.tiquetes import notificaciones, pdf, service
@@ -43,6 +43,12 @@ router = APIRouter()
 
 _cliente = Depends(require_roles("cliente"))
 _admin = Depends(require_roles("administrador"))
+# Check-in rapido: publico, pero la sesion (si viene) permite reconocer al dueno del tiquete.
+_cliente_opcional = Depends(get_current_user_optional)
+
+
+def _id_cliente(usuario) -> int | None:
+    return usuario.id if usuario is not None else None
 
 
 def _pdf(pasabordo) -> Response:
@@ -101,30 +107,39 @@ def descargar_pasabordo(id_tiquete: int, db: DbSession, cliente=_cliente):
 
 # ----------------------------------------------------------------------------- check-in rapido (publico)
 @router.post("/check-in/rapido/validar", response_model=TiqueteOut, tags=["Check-in rapido"])
-def validar_checkin_rapido(request: Request, datos: RapidoIn, db: DbSession):
+@router.post("/check-in/rapido/validar", response_model=TiqueteOut, tags=["Check-in rapido"])
+def validar_checkin_rapido(request: Request, datos: RapidoIn, db: DbSession, usuario=_cliente_opcional):
     """Valida codigo de reserva + documento (se normalizan espacios, puntos y guiones) y devuelve el tiquete.
-    404 igual si no existe o no coinciden. 409 si es una reserva sin pagar, esta cancelado o el vuelo ya no esta disponible."""
+    404 igual si no existe o no coinciden. 409 si es una reserva sin pagar, esta cancelado o el vuelo ya no esta disponible.
+    Con sesion iniciada, el dueno puede validar solo con el codigo: si el documento no coincide se busca entre sus tiquetes."""
     cliente_ip = request.client.host if request.client else "desconocido"
     rate_limite_checkin_rapido(cliente_ip)
-    return service.localizar_tiquete_rapido(db, datos.codigo_reserva, datos.documento)
+    return service.localizar_tiquete_rapido(db, datos.codigo_reserva, datos.documento, _id_cliente(usuario))
 
 
 @router.get("/check-in/rapido/asientos", response_model=list[AsientoMapaOut], tags=["Check-in rapido"])
-def asientos_checkin_rapido(request: Request, db: DbSession, codigo_reserva: str = Query(min_length=4), documento: str = Query(min_length=3)):
+def asientos_checkin_rapido(
+    request: Request, db: DbSession, codigo_reserva: str = Query(min_length=4), documento: str = Query(min_length=3),
+    usuario=_cliente_opcional,
+):
     """Mapa de sillas del tiquete validado (mismo formato que `GET /tiquetes/{id}/asientos`)."""
     cliente_ip = request.client.host if request.client else "desconocido"
     rate_limite_checkin_rapido(cliente_ip)
-    t = service.localizar_tiquete_rapido(db, normalizar_codigo(codigo_reserva), normalizar_documento(documento))
+    t = service.localizar_tiquete_rapido(
+        db, normalizar_codigo(codigo_reserva), normalizar_documento(documento), _id_cliente(usuario)
+    )
     return service.mapa_asientos(db, t)
 
 
 @router.post("/check-in/rapido/confirmar", response_model=CheckInOut, tags=["Check-in rapido"])
-def confirmar_checkin_rapido(request: Request, datos: RapidoConfirmarIn, db: DbSession, tareas: BackgroundTasks):
+def confirmar_checkin_rapido(
+    request: Request, datos: RapidoConfirmarIn, db: DbSession, tareas: BackgroundTasks, usuario=_cliente_opcional,
+):
     """Confirma el check-in sin sesion. Mismas reglas de ventana y estado que el check-in con sesion; el
     pasabordo se envia al correo del viajero."""
     cliente_ip = request.client.host if request.client else "desconocido"
     rate_limite_checkin_rapido(cliente_ip)
-    t = service.localizar_tiquete_rapido(db, datos.codigo_reserva, datos.documento)
+    t = service.localizar_tiquete_rapido(db, datos.codigo_reserva, datos.documento, _id_cliente(usuario))
     pasabordo = service.hacer_checkin(db, t, datos.asiento_id)
     notificaciones.programar_pasabordo(db, tareas, t, pasabordo)
     return _resultado(t, pasabordo)
@@ -134,11 +149,13 @@ def confirmar_checkin_rapido(request: Request, datos: RapidoConfirmarIn, db: DbS
     "/check-in/rapido/pasabordo", tags=["Check-in rapido"], response_class=Response,
     responses={200: {"content": {"application/pdf": {}}, "description": "Pasabordo en PDF"}},
 )
-def pasabordo_checkin_rapido(request: Request, datos: RapidoIn, db: DbSession):
+def pasabordo_checkin_rapido(
+    request: Request, datos: RapidoIn, db: DbSession, usuario=_cliente_opcional,
+):
     """Descarga el pasabordo en PDF con codigo de reserva + documento (el visitante no tiene sesion)."""
     cliente_ip = request.client.host if request.client else "desconocido"
     rate_limite_checkin_rapido(cliente_ip)
-    t = service.localizar_tiquete_rapido(db, datos.codigo_reserva, datos.documento)
+    t = service.localizar_tiquete_rapido(db, datos.codigo_reserva, datos.documento, _id_cliente(usuario))
     return _pdf(service.pasabordo_vigente(db, t))
 
 
