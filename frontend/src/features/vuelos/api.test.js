@@ -1,5 +1,5 @@
 import { http } from '@/services/http'
-import { crearVuelo, listarVuelos, obtenerVueloAdmin, actualizarVuelo, cancelarVuelo, listarVuelosRealizados, aplicarPromocion, desactivarPromocion } from './api'
+import { crearVuelo, subirImagenNoticiaDeVuelo, listarVuelos, obtenerVueloAdmin, actualizarVuelo, cancelarVuelo, listarVuelosRealizados, aplicarPromocion, desactivarPromocion } from './api'
 
 let seen
 const reply = (data, status = 200) => {
@@ -22,6 +22,17 @@ describe('API de administración de vuelos (HU18, HU19)', () => {
     expect(seen.method).toBe('post')
     expect(seen.url).toBe('/admin/vuelos')
     expect(JSON.parse(seen.data)).toEqual(payload)
+  })
+
+  it('subirImagenNoticiaDeVuelo -> POST /admin/vuelos/{id}/noticia/imagen (multipart)', async () => {
+    reply({ id: 3, imagen_url: '/static/noticias/v.png' })
+    const imagen = new File(['png'], 'v.png', { type: 'image/png' })
+
+    await expect(subirImagenNoticiaDeVuelo(9, imagen)).resolves.toEqual({ id: 3, imagen_url: '/static/noticias/v.png' })
+    expect(seen.method).toBe('post')
+    expect(seen.url).toBe('/admin/vuelos/9/noticia/imagen')
+    expect(seen.data).toBeInstanceOf(FormData)
+    expect(seen.data.get('imagen')).toBe(imagen)
   })
 
   it('obtenerVueloAdmin -> GET /admin/vuelos/{id}', async () => {

@@ -20,7 +20,6 @@ export function validarNoticia(values = {}) {
   const errores = {}
   const titulo = text(values.titulo)
   const contenido = text(values.contenido)
-  const imagen = text(values.imagenUrl)
   const idVuelo = text(values.idVuelo)
   const vigenteHasta = text(values.vigenteHasta)
 
@@ -29,19 +28,18 @@ export function validarNoticia(values = {}) {
   if (!contenido) errores.contenido = 'Escribe el contenido de la noticia.'
   else if (contenido.length > CONTENIDO_MAX) errores.contenido = `Máximo ${CONTENIDO_MAX} caracteres.`
   if (idVuelo && !/^\d+$/.test(idVuelo)) errores.id_vuelo = 'Escribe un número de vuelo válido.'
-  if (imagen && imagen.length > 500) errores.imagen_url = 'Máximo 500 caracteres.'
 
   const vigenteIso = vigenteHasta ? isoColombia(vigenteHasta) : null
   if (vigenteHasta && !vigenteIso) errores.vigente_hasta = 'Escribe una fecha y hora válidas.'
 
   if (Object.keys(errores).length) return { errores, payload: null }
+  // La imagen no viaja en este JSON: se sube aparte con `POST /admin/noticias/{id}/imagen`.
   return {
     errores,
     payload: {
       tipo: 'vuelo',
       titulo,
       contenido,
-      imagen_url: imagen || null,
       id_vuelo: idVuelo ? Number(idVuelo) : null,
       vigente_hasta: vigenteIso, // null = el backend aplica 8 días (NoticiaCrear)
     },
@@ -74,7 +72,6 @@ export function validarEdicionNoticia(values = {}, publicadaEn) {
   const errores = {}
   const titulo = text(values.titulo)
   const contenido = text(values.contenido)
-  const imagen = text(values.imagenUrl)
   const idVuelo = text(values.idVuelo)
   const tipo = text(values.tipo) || 'vuelo'
   const vigenteHasta = text(values.vigenteHasta)
@@ -84,7 +81,6 @@ export function validarEdicionNoticia(values = {}, publicadaEn) {
   if (titulo && titulo.length > TITULO_MAX) errores.titulo = `Máximo ${TITULO_MAX} caracteres.`
   if (contenido && contenido.length > CONTENIDO_MAX) errores.contenido = `Máximo ${CONTENIDO_MAX} caracteres.`
   if (idVuelo && !/^\d+$/.test(idVuelo)) errores.id_vuelo = 'Escribe un número de vuelo válido.'
-  if (imagen && imagen.length > 500) errores.imagen_url = 'Máximo 500 caracteres.'
 
   let vigenteIso = null
   if (!vigenteHasta) {
@@ -102,7 +98,6 @@ export function validarEdicionNoticia(values = {}, publicadaEn) {
       tipo,
       titulo: titulo || undefined,
       contenido: contenido || undefined,
-      imagen_url: imagen || null,
       id_vuelo: idVuelo ? Number(idVuelo) : null,
       vigente_hasta: vigenteIso,
     },

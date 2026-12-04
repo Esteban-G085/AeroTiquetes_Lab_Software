@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { useToast } from '@/components/feedback'
 import { BackLink, PageHeader } from '@/components/layout'
 import { Button, Card, Input, Notice } from '@/components/ui'
-import { crearNoticia } from '../api'
+import { validateImagen } from '@/utils/imagen'
+import NoticiaImagenPicker from '../components/NoticiaImagenPicker'
+import { crearNoticia, subirImagenNoticia } from '../api'
 import { validarNoticia, CONTENIDO_MAX } from '../rules'
 import '../noticias.css'
 
@@ -14,7 +16,7 @@ export default function CrearNoticiaPage() {
 
   const [titulo, setTitulo] = useState('')
   const [contenido, setContenido] = useState('')
-  const [imagenUrl, setImagenUrl] = useState('')
+  const [imagenFile, setImagenFile] = useState(null)
   const [idVuelo, setIdVuelo] = useState('')
   const [vigenteHasta, setVigenteHasta] = useState('')
   const [enviando, setEnviando] = useState(false)
@@ -28,7 +30,7 @@ export default function CrearNoticiaPage() {
     formTouched &&
     (titulo.trim() !== '' ||
       contenido.trim() !== '' ||
-      imagenUrl !== '' ||
+      imagenFile !== null ||
       idVuelo !== '' ||
       vigenteHasta !== '')
 
@@ -40,14 +42,24 @@ export default function CrearNoticiaPage() {
   async function enviar(e) {
     e.preventDefault()
     limpiarErrores()
-    const { errores: locales, payload } = validarNoticia({ titulo, contenido, imagenUrl, idVuelo, vigenteHasta })
+    const { errores: locales, payload } = validarNoticia({ titulo, contenido, idVuelo, vigenteHasta })
+    const errorImagen = validateImagen(imagenFile)
+    if (errorImagen) locales.imagen = errorImagen
     if (Object.keys(locales).length) {
       setErrores(locales)
       return
     }
     setEnviando(true)
     try {
-      await crearNoticia(payload)
+      const creada = await crearNoticia(payload)
+      if (imagenFile) {
+        try {
+          await subirImagenNoticia(creada.id, imagenFile)
+        } catch {
+          // La noticia ya existe: la imagen se puede agregar después desde Noticias.
+          toast.info('La noticia se creó, pero la imagen no se pudo subir. Puedes agregarla más tarde.')
+        }
+      }
       toast.success('Noticia creada correctamente.')
       navigate('/noticias', { replace: true })
     } catch (err) {
@@ -70,9 +82,16 @@ export default function CrearNoticiaPage() {
     setContenido(e.target.value)
   }
 
-  const handleImagenUrlChange = (e) => {
+  const handleImagenChange = (file) => {
     setFormTouched(true)
-    setImagenUrl(e.target.value)
+    setImagenFile(file)
+    setErrores((prev) => ({ ...prev, imagen: undefined }))
+  }
+
+  const handleQuitarImagen = () => {
+    setFormTouched(true)
+    setImagenFile(null)
+    setErrores((prev) => ({ ...prev, imagen: undefined }))
   }
 
   const handleIdVueloChange = (e) => {
@@ -128,14 +147,14 @@ export default function CrearNoticiaPage() {
               </p>
             )}
           </div>
-          <Input
-            label="URL de imagen (opcional)"
-            type="url"
-            value={imagenUrl}
-            onChange={handleImagenUrlChange}
-            placeholder="https://ejemplo.com/imagen.jpg"
-            error={errores.imagen_url}
-          />
+          <div className="not-form__full">
+            <NoticiaImagenPicker
+              file={imagenFile}
+              error={errores.imagen}
+              onChange={handleImagenChange}
+              onQuitar={handleQuitarImagen}
+            />
+          </div>
           <Input
             label="ID de vuelo vinculado (opcional)"
             type="number"

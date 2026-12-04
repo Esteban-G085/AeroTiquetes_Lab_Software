@@ -8,6 +8,8 @@ import { http } from '@/services/http'
 //   DELETE /noticias/suscripcion          → cancelar la suscripción del cliente
 //   POST /noticias/suscripcion/cancelar   → cancelar desde enlace del correo (público, con token)
 //   POST /admin/noticias                  → crear noticia (solo administrador)
+//   POST /admin/noticias/{id}/imagen      → subir/reemplazar imagen (multipart, solo administrador)
+//   DELETE /admin/noticias/{id}/imagen    → quitar imagen (solo administrador)
 //   DELETE /admin/noticias/{id}           → eliminar noticia (solo administrador, borrado lógico)
 // Solo clientes autenticados pueden suscribirse/cancelar; consultar es público.
 
@@ -85,4 +87,17 @@ export async function editarNoticia(id, payload) {
 /** HU11 (admin) — Eliminar una noticia (borrado lógico; solo administrador). */
 export async function eliminarNoticia(id) {
   await http.delete(`/admin/noticias/${encodeURIComponent(id)}`)
+}
+
+/** Sube o reemplaza la imagen de una noticia (multipart, campo `imagen`). */
+export async function subirImagenNoticia(id, file) {
+  const form = new FormData()
+  form.append('imagen', file)
+  const { data } = await http.post(`/admin/noticias/${encodeURIComponent(id)}/imagen`, form)
+  return data
+}
+
+/** Quita la imagen de una noticia (idempotente). */
+export async function eliminarImagenNoticia(id) {
+  await http.delete(`/admin/noticias/${encodeURIComponent(id)}/imagen`)
 }

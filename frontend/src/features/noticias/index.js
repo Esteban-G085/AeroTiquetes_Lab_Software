@@ -1,6 +1,9 @@
 import { lazy } from 'react'
 import { ALL_ROLES, ROLES } from '@/config/roles'
 
+// API pública del feature para otros módulos (p. ej. el formulario de programar vuelo).
+export { default as NoticiaImagenPicker } from './components/NoticiaImagenPicker'
+
 // F2 — módulo Noticias (HU11, HU39 Sprint 4).
 // Clientes y administradores pueden consultar noticias; la suscripción requiere sesión.
 // /cancelar-suscripcion es pública (se abre desde el enlace del correo, sin sesión).

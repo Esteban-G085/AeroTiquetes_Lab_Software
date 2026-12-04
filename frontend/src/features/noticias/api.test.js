@@ -8,6 +8,8 @@ import {
   cancelarConToken,
   crearNoticia,
   eliminarNoticia,
+  subirImagenNoticia,
+  eliminarImagenNoticia,
 } from './api'
 
 let seen
@@ -88,5 +90,23 @@ describe('API de noticias (HU11)', () => {
     await expect(eliminarNoticia(7)).resolves.toBeUndefined()
     expect(seen.method).toBe('delete')
     expect(seen.url).toBe('/admin/noticias/7')
+  })
+
+  it('subirImagenNoticia -> POST /admin/noticias/{id}/imagen (multipart)', async () => {
+    reply({ id: 7, imagen_url: '/static/noticias/a.png' })
+    const imagen = new File(['png'], 'a.png', { type: 'image/png' })
+
+    await expect(subirImagenNoticia(7, imagen)).resolves.toEqual({ id: 7, imagen_url: '/static/noticias/a.png' })
+    expect(seen.method).toBe('post')
+    expect(seen.url).toBe('/admin/noticias/7/imagen')
+    expect(seen.data).toBeInstanceOf(FormData)
+    expect(seen.data.get('imagen')).toBe(imagen)
+  })
+
+  it('eliminarImagenNoticia -> DELETE /admin/noticias/{id}/imagen', async () => {
+    reply(undefined, 204)
+    await expect(eliminarImagenNoticia(7)).resolves.toBeUndefined()
+    expect(seen.method).toBe('delete')
+    expect(seen.url).toBe('/admin/noticias/7/imagen')
   })
 })

@@ -66,6 +66,7 @@
 .vu-form__preview-grid dd { margin: .1rem 0 0; font-weight: 600; }
 .vu-form__hint { margin: .9rem 0 0; color: var(--at-muted); font-size: var(--at-text-sm); }
 .vu-form__actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .75rem; }
+.vu-form__imagen { margin-top: .5rem; }
 
 /* ═══ Gestión del vuelo: editar, cancelar y realizados (Sprint 2, pantallas de F1) ═══
    Lo de formularios va acotado con .vu-gestion para no cambiar el formulario de programar (HU18). */

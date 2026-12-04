@@ -3,7 +3,7 @@ Punto de entrada de la aplicacion FastAPI.
 
 Responsable de: CORS para el frontend (Vite), manejo de errores unico,
 montar los routers de cada modulo, servir archivos estaticos (imagenes de
-perfil) y, al arrancar, sembrar el root por defecto
+perfil y noticias) y, al arrancar, sembrar el root por defecto
 (B1-01).
 
 Para correr en desarrollo:  uvicorn app.main:app --reload --port 8000
@@ -126,8 +126,10 @@ async def lifespan(app: FastAPI):
             "configurado" if settings.SMTP_USER else "sin configurar",
         )
     logging.getLogger("aerotiquetes.storage").info(
-        "Imagenes de perfil: %s",
-        "Supabase Storage (bucket privado)" if settings.supabase_configurado else "disco local (static/perfiles)",
+        "Imagenes (perfil y noticias): %s",
+        "Supabase Storage (bucket privado)"
+        if settings.supabase_configurado
+        else "disco local (static/perfiles, static/noticias)",
     )
     # Arranque: root por defecto (R17-19) y catalogos, todos idempotentes
     # para que correr la app varias veces no duplique nada.

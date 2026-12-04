@@ -5,6 +5,8 @@ import { TZ_COLOMBIA, clasificarVuelo, getCiudad } from '@/domain/ciudades'
 import { CAPACIDAD_POR_TIPO, TIPO_LABEL } from '@/domain/estados'
 import { ciudadesDeColombia, gruposDeCiudades } from '@/utils/ciudadesOpciones'
 import { formatDateTime, formatDuration, formatPrice, timeToMinutes, todayISO } from '@/utils/format'
+import { validateImagen } from '@/utils/imagen'
+import { NoticiaImagenPicker } from '@/features/noticias'
 import { REQUIRED, duracionDe, evaluarEdicion, fechaHoraColombia, payloadEditarVuelo, validarVuelo, valoresDesdeVuelo } from '../rules'
 
 // Estas dos funciones las exportaba este archivo y las pruebas/consumidores las siguen importando de aquí.
@@ -64,6 +66,8 @@ export default function VueloForm({ ciudades = [], vuelo, onGuardar }) {
   const [f, setF] = useState(esEdicion ? valoresDesdeVuelo(vuelo) : INICIAL)
   const [errores, setErrores] = useState({})
   const [errorGeneral, setErrorGeneral] = useState('')
+  const [errorImagen, setErrorImagen] = useState('')
+  const [imagenFile, setImagenFile] = useState(null)
   const [enviando, setEnviando] = useState(false)
 
   // Una sola regla de edición para el form y el panel (HU12/HU20): la aplica `rules.js`.
@@ -84,14 +88,16 @@ export default function VueloForm({ ciudades = [], vuelo, onGuardar }) {
     e.preventDefault()
     if (bloqueado) return
     const { errores: problemas, general: problemaGeneral } = validar(f, esEdicion ? vuelo : null)
+    const problemaImagen = esEdicion ? null : validateImagen(imagenFile)
     setErrores(problemas)
     setErrorGeneral(problemaGeneral)
-    if (Object.keys(problemas).length > 0 || problemaGeneral) return
+    setErrorImagen(problemaImagen ?? '')
+    if (Object.keys(problemas).length > 0 || problemaGeneral || problemaImagen) return
 
     setEnviando(true)
     try {
       const payload = esEdicion ? payloadEditarVuelo(f) : payloadCrearVuelo(f)
-      await onGuardar(payload)
+      await onGuardar(payload, esEdicion ? null : imagenFile)
     } catch (err) {
       if (err instanceof ApiError) {
         setErrores(err.fields ?? {})
@@ -124,6 +130,28 @@ export default function VueloForm({ ciudades = [], vuelo, onGuardar }) {
         <Input label="Costo por persona (COP)" type="number" min="1" step="1000" value={f.costo} onChange={set('costo')} error={errores.costo} disabled={bloqueado} />
         <Input label="Costo primera clase (COP)" type="number" min="1" step="1000" value={f.costoPrimera} onChange={set('costoPrimera')} error={errores.costoPrimera} disabled={bloqueado} />
       </div>
+
+      {!esEdicion && (
+        <div className="vu-form__imagen">
+          <NoticiaImagenPicker
+            label="Imagen para la noticia (opcional)"
+            file={imagenFile}
+            error={errorImagen}
+            onChange={(file) => {
+              setImagenFile(file)
+              setErrorImagen('')
+            }}
+            onQuitar={() => {
+              setImagenFile(null)
+              setErrorImagen('')
+            }}
+            disabled={bloqueado}
+          />
+          <p className="vu-form__hint">
+            Se mostrará en Noticias junto a los datos del vuelo. Puedes cambiarla después.
+          </p>
+        </div>
+      )}
 
       {errorGeneral && <Notice tone="danger" className="mt-2">{errorGeneral}</Notice>}
 

@@ -33,6 +33,17 @@ export async function crearVuelo(payload) {
   return data
 }
 
+/**
+ * Sube la imagen de la noticia que se crea automáticamente al programar un vuelo.
+ * Se llama después de `crearVuelo`: la noticia ya existe cuando responde el POST.
+ */
+export async function subirImagenNoticiaDeVuelo(vueloId, file) {
+  const form = new FormData()
+  form.append('imagen', file)
+  const { data } = await http.post(`/admin/vuelos/${encodeURIComponent(vueloId)}/noticia/imagen`, form)
+  return data
+}
+
 /** HU19 — Consultar un vuelo programado. */
 export async function obtenerVueloAdmin(id) {
   const { data } = await http.get(`/admin/vuelos/${encodeURIComponent(id)}`)

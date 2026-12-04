@@ -5,10 +5,14 @@ import { BackLink, PageHeader } from '@/components/layout'
 import { Button, Card, Input, Notice } from '@/components/ui'
 import { useAuth } from '@/context/AuthContext'
 import { formatDate } from '@/utils/format'
+import { validateImagen } from '@/utils/imagen'
+import NoticiaImagenPicker from '../components/NoticiaImagenPicker'
 import {
   obtenerNoticia,
   editarNoticia,
   eliminarNoticia,
+  subirImagenNoticia,
+  eliminarImagenNoticia,
 } from '../api'
 import { validarEdicionNoticia } from '../rules'
 import '../noticias.css'
@@ -26,7 +30,9 @@ export default function EditarNoticiaPage() {
   const [titulo, setTitulo] = useState('')
   const [contenido, setContenido] = useState('')
   const [tipo, setTipo] = useState('vuelo')
-  const [imagenUrl, setImagenUrl] = useState('')
+  const [imagenActual, setImagenActual] = useState('')
+  const [imagenFile, setImagenFile] = useState(null)
+  const [quitarImagen, setQuitarImagen] = useState(false)
   const [idVuelo, setIdVuelo] = useState('')
   const [vigenteHasta, setVigenteHasta] = useState('')
   const [publicadaEn, setPublicadaEn] = useState('')
@@ -44,7 +50,9 @@ export default function EditarNoticiaPage() {
       setTitulo(n.titulo || '')
       setContenido(n.contenido || '')
       setTipo(n.tipo || 'vuelo')
-      setImagenUrl(n.imagen_url || '')
+      setImagenActual(n.imagen_url || '')
+      setImagenFile(null)
+      setQuitarImagen(false)
       setIdVuelo(String(n.id_vuelo ?? ''))
       setPublicadaEn(n.publicada_en || '')
       if (n.vigente_hasta) {
@@ -69,7 +77,8 @@ export default function EditarNoticiaPage() {
     (titulo.trim() !== '' ||
       contenido.trim() !== '' ||
       tipo !== 'vuelo' ||
-      imagenUrl !== '' ||
+      imagenFile !== null ||
+      quitarImagen ||
       idVuelo !== '' ||
       vigenteHasta !== '')
 
@@ -82,9 +91,11 @@ export default function EditarNoticiaPage() {
     e.preventDefault()
     limpiarErrores()
     const { errores: locales, payload } = validarEdicionNoticia(
-      { titulo, contenido, tipo, imagenUrl, idVuelo, vigenteHasta },
+      { titulo, contenido, tipo, idVuelo, vigenteHasta },
       publicadaEn
     )
+    const errorImagen = validateImagen(imagenFile)
+    if (errorImagen) locales.imagen = errorImagen
     if (Object.keys(locales).length) {
       setErrores(locales)
       return
@@ -92,6 +103,21 @@ export default function EditarNoticiaPage() {
     setEnviando(true)
     try {
       await editarNoticia(id, payload)
+      let avisoImagen = ''
+      if (imagenFile) {
+        try {
+          await subirImagenNoticia(id, imagenFile)
+        } catch {
+          avisoImagen = 'Los cambios se guardaron, pero la imagen no se pudo subir. Intenta de nuevo más tarde.'
+        }
+      } else if (quitarImagen) {
+        try {
+          await eliminarImagenNoticia(id)
+        } catch {
+          avisoImagen = 'Los cambios se guardaron, pero la imagen no se pudo quitar. Intenta de nuevo más tarde.'
+        }
+      }
+      if (avisoImagen) toast.info(avisoImagen)
       toast.success('Noticia actualizada correctamente.')
       navigate('/admin/noticias', { replace: true })
     } catch (err) {
@@ -128,9 +154,17 @@ export default function EditarNoticiaPage() {
     setFormTouched(true)
     setTipo(e.target.value)
   }
-  const handleImagenUrlChange = (e) => {
+  const handleImagenChange = (file) => {
     setFormTouched(true)
-    setImagenUrl(e.target.value)
+    setImagenFile(file)
+    setQuitarImagen(false)
+    setErrores((prev) => ({ ...prev, imagen: undefined }))
+  }
+  const handleQuitarImagen = () => {
+    setFormTouched(true)
+    setImagenFile(null)
+    if (imagenActual) setQuitarImagen(true)
+    setErrores((prev) => ({ ...prev, imagen: undefined }))
   }
   const handleIdVueloChange = (e) => {
     setFormTouched(true)
@@ -225,14 +259,15 @@ export default function EditarNoticiaPage() {
               </p>
             )}
           </div>
-          <Input
-            label="URL de imagen (opcional)"
-            type="url"
-            value={imagenUrl}
-            onChange={handleImagenUrlChange}
-            placeholder="https://ejemplo.com/imagen.jpg"
-            error={errores.imagen_url}
-          />
+          <div className="not-form__full">
+            <NoticiaImagenPicker
+              file={imagenFile}
+              imagenUrl={quitarImagen ? null : imagenActual}
+              error={errores.imagen}
+              onChange={handleImagenChange}
+              onQuitar={handleQuitarImagen}
+            />
+          </div>
           <Input
             label="ID de vuelo vinculado (opcional)"
             type="number"

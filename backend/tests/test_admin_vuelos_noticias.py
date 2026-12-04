@@ -3,6 +3,7 @@
 Reutiliza los fixtures de administrador y cliente de `test_contrato_vuelos` y las ayudas de `test_compras`.
 """
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -456,6 +457,119 @@ def test_eliminar_noticia_solo_lo_puede_hacer_un_administrador(client, adm, cab)
     assert client.delete(f"/admin/noticias/{id_noticia}", headers=cab).status_code == 403
     assert client.delete(f"/admin/noticias/{id_noticia}", headers=auth_headers(root)).status_code == 403
     assert client.delete(f"/admin/noticias/{id_noticia}", headers=adm).status_code == 204
+
+
+# ============================================================================ Imagen de noticias
+PNG_1X1 = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+
+def _noticia_del_vuelo(client, cab, id_vuelo):
+    return next(x for x in client.get("/noticias", headers=cab).json()["items"] if x["vuelo_id"] == id_vuelo)
+
+
+def test_subir_imagen_a_la_noticia_del_vuelo(client, db_session, adm, cab, tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "NOTICIAS_DIR", str(tmp_path))
+    v = _programar(client, adm)
+
+    r = client.post(
+        f"/admin/vuelos/{v['id']}/noticia/imagen",
+        headers=adm,
+        files={"imagen": ("vuelo.png", PNG_1X1, "image/png")},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["imagen_url"].endswith(".png")
+
+    db_session.expire_all()
+    fila = db_session.get(Noticia, r.json()["id"])
+    assert fila is not None and fila.imagen_url is not None
+    assert Path(fila.imagen_url).exists()
+
+    publica = _noticia_del_vuelo(client, cab, v["id"])
+    assert publica["imagen_url"] == r.json()["imagen_url"]
+
+
+def test_reemplazar_y_quitar_imagen_de_noticia(client, db_session, adm, cab, tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "NOTICIAS_DIR", str(tmp_path))
+    v = _programar(client, adm)
+    n = _noticia_del_vuelo(client, cab, v["id"])
+
+    primero = client.post(
+        f"/admin/noticias/{n['id']}/imagen",
+        headers=adm,
+        files={"imagen": ("primera.png", PNG_1X1, "image/png")},
+    )
+    assert primero.status_code == 200, primero.text
+    db_session.expire_all()
+    ruta_primera = db_session.get(Noticia, n["id"]).imagen_url
+    assert ruta_primera and Path(ruta_primera).exists()
+
+    segundo = client.post(
+        f"/admin/noticias/{n['id']}/imagen",
+        headers=adm,
+        files={"imagen": ("segunda.png", PNG_1X1, "image/png")},
+    )
+    assert segundo.status_code == 200, segundo.text
+    db_session.expire_all()
+    ruta_segunda = db_session.get(Noticia, n["id"]).imagen_url
+    assert ruta_segunda and ruta_segunda != ruta_primera
+    assert Path(ruta_segunda).exists() and not Path(ruta_primera).exists()
+
+    assert client.delete(f"/admin/noticias/{n['id']}/imagen", headers=adm).status_code == 204
+    db_session.expire_all()
+    assert db_session.get(Noticia, n["id"]).imagen_url is None
+    assert not Path(ruta_segunda).exists()
+    assert client.delete(f"/admin/noticias/{n['id']}/imagen", headers=adm).status_code == 204  # idempotente
+
+
+def test_imagen_de_noticia_valida_formato_y_tamano(client, adm, cab):
+    v = _programar(client, adm)
+    n = _noticia_del_vuelo(client, cab, v["id"])
+
+    r = client.post(
+        f"/admin/noticias/{n['id']}/imagen",
+        headers=adm,
+        files={"imagen": ("nota.txt", b"no es una imagen", "text/plain")},
+    )
+    assert r.status_code == 400 and r.json()["error"]["code"] == "imagen_invalida"
+    assert "imagen" in r.json()["error"]["fields"]
+
+    grande = b"\x89PNG\r\n\x1a\n" + b"0" * (get_settings().MAX_IMAGE_SIZE_BYTES + 1)
+    r = client.post(
+        f"/admin/noticias/{n['id']}/imagen",
+        headers=adm,
+        files={"imagen": ("grande.png", grande, "image/png")},
+    )
+    assert r.status_code == 400 and r.json()["error"]["code"] == "imagen_invalida"
+
+
+def test_subir_imagen_exige_administrador_y_noticia_existente(client, adm, cab):
+    v = _programar(client, adm)
+    archivo = {"imagen": ("vuelo.png", PNG_1X1, "image/png")}
+    ruta_vuelo = f"/admin/vuelos/{v['id']}/noticia/imagen"
+
+    assert client.post(ruta_vuelo, files=archivo).status_code == 401
+    assert client.post(ruta_vuelo, headers=cab, files=archivo).status_code == 403
+    assert client.post("/admin/vuelos/99999/noticia/imagen", headers=adm, files=archivo).status_code == 404
+    assert client.post("/admin/noticias/99999/imagen", headers=adm, files=archivo).status_code == 404
+
+
+def test_imagen_en_noticia_manual_sin_vuelo(client, adm, cab, tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "NOTICIAS_DIR", str(tmp_path))
+    r = client.post(
+        "/admin/noticias", headers=adm,
+        json={"titulo": "Aviso con imagen", "contenido": "Noticia manual"},
+    )
+    assert r.status_code == 201, r.text
+    id_noticia = r.json()["id"]
+
+    subida = client.post(
+        f"/admin/noticias/{id_noticia}/imagen",
+        headers=adm,
+        files={"imagen": ("aviso.png", PNG_1X1, "image/png")},
+    )
+    assert subida.status_code == 200, subida.text
+    detalle = client.get(f"/noticias/{id_noticia}", headers=cab).json()
+    assert detalle["imagen_url"] == subida.json()["imagen_url"]
 
 
 # ============================================================================ HU11: suscripcion

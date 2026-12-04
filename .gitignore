@@ -9,6 +9,8 @@ __pycache__/
 .pytest_cache/
 backend/static/perfiles/*
 !backend/static/perfiles/.gitkeep
+backend/static/noticias/*
+!backend/static/noticias/.gitkeep
 contexto.info/Tecnologias_AeroTiquetes.md
 .gitignore
 contexto.info/Requerimientos Lab Soft.md

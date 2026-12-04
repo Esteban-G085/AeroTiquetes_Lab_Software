@@ -1,5 +1,5 @@
 """
-Almacenamiento de imagenes de perfil.
+Almacenamiento de imagenes (perfil y noticias).
 
 Dos modos, elegidos por configuracion:
 
@@ -74,6 +74,32 @@ def subir_imagen(contenido: bytes, nombre_archivo: str, content_type: str) -> st
         logger.error("Supabase Storage rechazo la subida (HTTP %s)", respuesta.status_code)
         raise StorageError("No se pudo subir la imagen de perfil.")
     return f"{bucket}/{nombre_archivo}"
+
+
+def eliminar_imagen(clave: str) -> None:
+    """Borra un objeto del bucket privado. Best-effort: registra y no lanza.
+
+    Se usa al reemplazar o quitar una imagen para no dejar objetos huerfanos.
+    Si Supabase no esta configurado no hace nada (el disco local lo limpia el
+    servicio de noticias).
+    """
+    settings = get_settings()
+    if not settings.supabase_configurado:
+        return
+
+    bucket, _, ruta = (clave or "").replace("\\", "/").lstrip("/").partition("/")
+    if not bucket or not ruta:
+        return
+
+    url = f"{_base(settings)}/storage/v1/object/{bucket}/{ruta}"
+    try:
+        with httpx.Client(timeout=15) as client:
+            respuesta = client.delete(url, headers=_cabeceras(settings))
+    except httpx.HTTPError as exc:
+        logger.warning("No se pudo borrar la imagen de Storage: %s", exc.__class__.__name__)
+        return
+    if respuesta.status_code >= 400 and respuesta.status_code != 404:
+        logger.warning("Supabase rechazo el borrado de %s (HTTP %s)", clave, respuesta.status_code)
 
 
 def url_firmada(clave: str) -> str | None:
