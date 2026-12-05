@@ -102,6 +102,23 @@ def eliminar_imagen(clave: str) -> None:
         logger.warning("Supabase rechazo el borrado de %s (HTTP %s)", clave, respuesta.status_code)
 
 
+def _url_firmada_completa(base: str, firmada: str) -> str:
+    """Completa la ruta relativa que devuelve Supabase.
+
+    La API de Storage responde `signedURL` relativo a `/storage/v1`
+    (p. ej. `/object/sign/bucket/x.png?token=...`). Algunas versiones ya
+    incluyen `/storage/v1`; en ese caso no se duplica el prefijo.
+    """
+    if firmada.startswith(("http://", "https://")):
+        return firmada
+    ruta = f"/{firmada.lstrip('/')}"
+    if ruta.startswith("/storage/v1/"):
+        return f"{base}{ruta}"
+    if ruta.startswith("/object/"):
+        return f"{base}/storage/v1{ruta}"
+    return f"{base}{ruta}"
+
+
 def url_firmada(clave: str) -> str | None:
     """Devuelve una URL firmada para un objeto del bucket privado.
 
@@ -146,10 +163,7 @@ def url_firmada(clave: str) -> str | None:
         logger.warning("Supabase no devolvio signedURL para %s", clave)
         return None
 
-    if firmada.startswith(("http://", "https://")):
-        completa = firmada
-    else:
-        completa = f"{_base(settings)}/{firmada.lstrip('/')}"
+    completa = _url_firmada_completa(_base(settings), firmada)
 
     with _lock:
         _cache_firmas[clave] = (completa, ahora + max(ttl - _MARGEN_RENOVACION, 30))

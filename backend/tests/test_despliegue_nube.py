@@ -165,11 +165,33 @@ def test_url_firmada_se_cachea(supabase, cliente_http):
     segunda = storage.url_firmada("perfiles/abc.png")
 
     assert primera == segunda == (
-        "https://proj.supabase.co/object/sign/perfiles/abc.png?token=firma"
+        "https://proj.supabase.co/storage/v1/object/sign/perfiles/abc.png?token=firma"
     )
     # La segunda llamada sale de cache: una sola peticion HTTP.
     assert len(cliente_http.llamadas) == 1
     assert cliente_http.llamadas[0][1]["json"] == {"expiresIn": 3600}
+
+
+def test_url_firmada_no_duplica_storage_v1(supabase, cliente_http):
+    cliente_http.respuesta = _Respuesta(
+        200,
+        {
+            "signedURL": (
+                "/storage/v1/object/sign/perfiles/abc.png?token=firma"
+            )
+        },
+    )
+
+    assert storage.url_firmada("perfiles/abc.png") == (
+        "https://proj.supabase.co/storage/v1/object/sign/perfiles/abc.png?token=firma"
+    )
+
+
+def test_url_firmada_acepta_url_absoluta(supabase, cliente_http):
+    absoluta = "https://cdn.example.com/perfiles/abc.png?token=firma"
+    cliente_http.respuesta = _Respuesta(200, {"signedURL": absoluta})
+
+    assert storage.url_firmada("perfiles/abc.png") == absoluta
 
 
 def test_url_firmada_devuelve_none_si_falla(supabase, cliente_http):
@@ -190,7 +212,7 @@ def test_url_imagen_compatibilidad_y_firma(supabase, cliente_http):
     assert url_imagen("static\\perfiles\\a.png") == "/static/perfiles/a.png"
     assert url_imagen("https://cdn.example.com/a.png") == "https://cdn.example.com/a.png"
     assert url_imagen("perfiles/abc.png") == (
-        "https://proj.supabase.co/object/sign/perfiles/abc.png?token=firma"
+        "https://proj.supabase.co/storage/v1/object/sign/perfiles/abc.png?token=firma"
     )
 
 
@@ -214,7 +236,7 @@ def test_foto_de_perfil_usa_supabase(client, supabase, cliente_http):
 
     assert resp.status_code == 200, resp.text
     url = resp.json()["imagen_url"]
-    assert url.startswith("https://proj.supabase.co/object/sign/perfiles/")
+    assert url.startswith("https://proj.supabase.co/storage/v1/object/sign/perfiles/")
     assert any("/storage/v1/object/perfiles/" in llamada[0] for llamada in cliente_http.llamadas)
 
 
