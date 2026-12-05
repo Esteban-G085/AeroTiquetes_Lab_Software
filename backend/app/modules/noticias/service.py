@@ -74,30 +74,40 @@ def _url_imagen(ruta: str | None) -> str | None:
 
     - URL absoluta (enlaces antiguos): se devuelve tal cual.
     - Ruta local (`static/noticias/x.png`): se devuelve como `/static/...`.
+    - Ruta local absoluta (configuracion de pruebas): se conserva tal cual.
     - Clave de Supabase (`bucket/noticias/x.png`): se firma bajo demanda.
     """
     if not ruta:
         return None
-    limpia = ruta.replace("\\", "/").lstrip("/")
+    limpia = ruta.replace("\\", "/").strip()
     if limpia.startswith(("http://", "https://", "data:", "blob:")):
         return ruta
     settings = get_settings()
-    if settings.supabase_configurado and not limpia.startswith("static/"):
-        return storage.url_firmada(limpia)
-    return f"/{limpia}"
+    es_absoluta = os.path.isabs(limpia)
+    if settings.supabase_configurado and not es_absoluta and not limpia.startswith(("static/", "/static/")):
+        return storage.url_firmada(limpia.lstrip("/"))
+    if es_absoluta:
+        return limpia
+    return f"/{limpia.lstrip('/')}"
 
 
 def _borrar_archivo_guardado(ruta: str | None) -> None:
     """Borra el archivo anterior (local o Supabase) sin bloquear la operacion."""
     if not ruta:
         return
-    limpia = ruta.replace("\\", "/").lstrip("/")
+    limpia = ruta.replace("\\", "/").strip()
     if limpia.startswith(("http://", "https://", "data:", "blob:")):
         return
     settings = get_settings()
-    es_clave_supabase = settings.supabase_configurado and not os.path.isabs(limpia) and not limpia.startswith("static/")
+    # Las claves de Supabase son relativas (`bucket/noticias/x.png`); una ruta
+    # absoluta siempre es un archivo local, aunque Supabase este configurado.
+    es_clave_supabase = (
+        settings.supabase_configurado
+        and not os.path.isabs(limpia)
+        and not limpia.startswith(("static/", "/static/"))
+    )
     if es_clave_supabase:
-        storage.eliminar_imagen(limpia)
+        storage.eliminar_imagen(limpia.lstrip("/"))
         return
     try:
         os.remove(limpia)
