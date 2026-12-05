@@ -1,0 +1,58 @@
+/* Selector de imagen de noticias (también se usa al programar un vuelo). */
+.not-imagen {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.75rem;
+}
+
+.not-imagen__cuerpo {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.not-imagen__preview {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 9rem;
+  height: 6rem;
+  overflow: hidden;
+  border: 1px dashed var(--at-line);
+  border-radius: var(--at-radius);
+  background: var(--at-bg-muted);
+  color: var(--at-blue-600);
+}
+
+.not-imagen__preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.not-imagen__acciones {
+  flex: 1;
+  min-width: 12rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.not-imagen__botones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Input real oculto: se abre con el botón, que sí es accesible por teclado. */
+.not-imagen__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

@@ -6,6 +6,7 @@ import { BackLink, PageHeader } from '@/components/layout'
 import { ROLES } from '@/config/roles'
 import { useAuth } from '@/context/AuthContext'
 import { formatDate, formatPrice, formatTime } from '@/utils/format'
+import { resolveMediaUrl } from '@/utils/media'
 import { eliminarNoticia, obtenerNoticia } from '../api'
 import '../noticias.css'
 
@@ -66,6 +67,7 @@ export default function NoticiaDetallePage() {
   const origen = noticia.origen?.ciudad || noticia.origen?.codigo || ''
   const destino = noticia.destino?.ciudad || noticia.destino?.codigo || ''
   const ruta = origen && destino ? `${origen} → ${destino}` : ''
+  const imagen = resolveMediaUrl(noticia.imagen_url)
 
   return (
     <div className="not-page">
@@ -78,7 +80,7 @@ export default function NoticiaDetallePage() {
       />
 
       <article className="at-card at-card--padded not-detalle">
-        {noticia.imagen_url && <img src={noticia.imagen_url} alt="" className="not-card__imagen" />}
+        {imagen && <img src={imagen} alt="" className="not-card__imagen" />}
 
         <div className="not-card__meta">
           {ruta && <span className="not-card__ruta">{ruta}</span>}

@@ -10,14 +10,18 @@ Noticias y suscripciones (Sprint 2, B2-15; HU11).
 """
 import html
 import logging
+import os
 import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from fastapi import status
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session, lazyload
 
 from app.core import email as email_module  # se llama como atributo: la suite de pruebas reemplaza `_enviar`
+from app.core import storage
 from app.core.config import get_settings
 from app.core.db import session_scope
 from app.core.errors import AppError
@@ -51,6 +55,165 @@ def _redactar(vuelo: Vuelo) -> tuple[str, str]:
         f"Precio por persona: {_pesos(vuelo.costo)}."
     )
     return titulo, contenido
+
+
+# ---------------------------------------------------------------------------
+# Imagen de la noticia
+# ---------------------------------------------------------------------------
+def _detectar_formato_imagen(contenido: bytes) -> str | None:
+    """Extension segun los magic bytes; no se confia en el content_type del cliente."""
+    if contenido.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if contenido.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    return None
+
+
+def _url_imagen(ruta: str | None) -> str | None:
+    """Convierte lo guardado en `imagen_url` en algo usable por <img>.
+
+    - URL absoluta (enlaces antiguos): se devuelve tal cual.
+    - Ruta local (`static/noticias/x.png`): se devuelve como `/static/...`.
+    - Ruta local absoluta (configuracion de pruebas): se conserva tal cual.
+    - Clave de Supabase (`bucket/noticias/x.png`): se firma bajo demanda.
+    """
+    if not ruta:
+        return None
+    limpia = ruta.replace("\\", "/").strip()
+    if limpia.startswith(("http://", "https://", "data:", "blob:")):
+        return ruta
+    settings = get_settings()
+    es_absoluta = os.path.isabs(limpia)
+    if settings.supabase_configurado and not es_absoluta and not limpia.startswith(("static/", "/static/")):
+        return storage.url_firmada(limpia.lstrip("/"))
+    if es_absoluta:
+        return limpia
+    return f"/{limpia.lstrip('/')}"
+
+
+def _borrar_archivo_guardado(ruta: str | None) -> None:
+    """Borra el archivo anterior (local o Supabase) sin bloquear la operacion."""
+    if not ruta:
+        return
+    limpia = ruta.replace("\\", "/").strip()
+    if limpia.startswith(("http://", "https://", "data:", "blob:")):
+        return
+    settings = get_settings()
+    # Las claves de Supabase son relativas (`bucket/noticias/x.png`); una ruta
+    # absoluta siempre es un archivo local, aunque Supabase este configurado.
+    es_clave_supabase = (
+        settings.supabase_configurado
+        and not os.path.isabs(limpia)
+        and not limpia.startswith(("static/", "/static/"))
+    )
+    if es_clave_supabase:
+        storage.eliminar_imagen(limpia.lstrip("/"))
+        return
+    try:
+        os.remove(limpia)
+    except OSError:
+        logger.warning("No se pudo borrar el archivo de imagen %s", limpia)
+
+
+def guardar_imagen_noticia(
+    db: Session,
+    noticia: Noticia,
+    contenido: bytes,
+    *,
+    id_administrador: int | None = None,
+) -> Noticia:
+    """Guarda la imagen de una noticia (JPG/PNG <= 2 MB) y actualiza `imagen_url`.
+
+    En produccion usa Supabase Storage; en desarrollo, `static/noticias`. El
+    archivo anterior se borra best-effort despues de guardar el nuevo.
+    """
+    settings = get_settings()
+    extension = _detectar_formato_imagen(contenido or b"")
+    if extension is None:
+        raise AppError(
+            "La imagen de la noticia debe ser JPG o PNG.",
+            code="imagen_invalida",
+            fields={"imagen": "Formato no soportado o archivo corrupto."},
+        )
+    if len(contenido) > settings.MAX_IMAGE_SIZE_BYTES:
+        raise AppError(
+            "La imagen de la noticia no puede superar 2 MB.",
+            code="imagen_invalida",
+            fields={"imagen": "Archivo demasiado grande."},
+        )
+
+    nombre_archivo = f"{uuid.uuid4().hex}{extension}"
+    content_type = "image/jpeg" if extension == ".jpg" else "image/png"
+
+    if settings.supabase_configurado:
+        try:
+            ruta = storage.subir_imagen(contenido, f"noticias/{nombre_archivo}", content_type)
+        except storage.StorageError as exc:
+            raise AppError(
+                "No se pudo guardar la imagen de la noticia. Intenta de nuevo en unos minutos.",
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                code="imagen_no_disponible",
+                fields={"imagen": "El almacenamiento no esta disponible."},
+            ) from exc
+    else:
+        os.makedirs(settings.NOTICIAS_DIR, exist_ok=True)
+        archivo = os.path.join(settings.NOTICIAS_DIR, nombre_archivo)
+        with open(archivo, "wb") as f:
+            f.write(contenido)
+        # En Windows os.path.join usa '\\'; se guarda con '/' para que
+        # /static/noticias/... funcione en cualquier sistema.
+        ruta = archivo.replace("\\", "/")
+
+    anterior = noticia.imagen_url
+    noticia.imagen_url = ruta
+    noticia.actualizado_en = datetime.now(timezone.utc)
+    noticia.actualizado_por = id_administrador
+    try:
+        db.commit()
+        db.refresh(noticia)
+    except Exception:
+        db.rollback()
+        _borrar_archivo_guardado(ruta)
+        raise
+
+    if anterior and anterior != ruta:
+        _borrar_archivo_guardado(anterior)
+    return noticia
+
+
+def quitar_imagen_noticia(db: Session, noticia: Noticia, *, id_administrador: int | None = None) -> Noticia:
+    """Quita la imagen de una noticia y borra el archivo anterior (best-effort)."""
+    anterior = noticia.imagen_url
+    if anterior is None:
+        return noticia
+    noticia.imagen_url = None
+    noticia.actualizado_en = datetime.now(timezone.utc)
+    noticia.actualizado_por = id_administrador
+    try:
+        db.commit()
+        db.refresh(noticia)
+    except Exception:
+        db.rollback()
+        raise
+    _borrar_archivo_guardado(anterior)
+    return noticia
+
+
+def noticia_de_vuelo(db: Session, id_vuelo: int) -> Noticia | None:
+    """Noticia automatica (vigente o no) asociada a un vuelo."""
+    return db.scalar(
+        select(Noticia)
+        .where(Noticia.id_vuelo == id_vuelo, Noticia.eliminada_en.is_(None))
+        .order_by(Noticia.id)
+    )
+
+
+def noticia_editable(db: Session, id_noticia: int) -> Noticia | None:
+    """Una noticia existente y no eliminada, para operaciones del administrador."""
+    noticia = _bloquear_noticia(db, id_noticia)
+    if noticia is None or noticia.eliminada_en is not None:
+        return None
+    return noticia
 
 
 def publicar_noticia(db: Session, vuelo: Vuelo, publicada_en: datetime | None = None) -> Noticia:
@@ -356,7 +519,7 @@ def noticia_a_schema(noticia: Noticia, vuelo: Vuelo | None = None) -> dict:
             "moneda": "COP",
         })
     datos.update({
-        "imagen_url": noticia.imagen_url,
+        "imagen_url": _url_imagen(noticia.imagen_url),
         "publicada_en": noticia.publicada_en,
         "vigente_hasta": noticia.vigente_hasta,
         "descuento_pct": None,

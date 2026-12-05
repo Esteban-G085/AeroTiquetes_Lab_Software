@@ -23,7 +23,7 @@ describe('formulario de noticias (HU11)', () => {
       errores: {},
       payload: {
         tipo: 'vuelo', titulo: 'Nuevo vuelo', contenido: 'Ahora disponible',
-        imagen_url: null, id_vuelo: 12, vigente_hasta: '2026-12-01T15:00:00.000Z',
+        id_vuelo: 12, vigente_hasta: '2026-12-01T15:00:00.000Z',
       },
     })
     expect(validarNoticia({ titulo: 'T', contenido: 'C' }).payload.vigente_hasta).toBeNull()

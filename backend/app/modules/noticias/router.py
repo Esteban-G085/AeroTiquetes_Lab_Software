@@ -7,8 +7,8 @@ Noticias de vuelos y suscripcion (HU11, Sprint 2, B2-15).
 
 Contrato: `frontend/docs/CONTRATO_ADMIN_VUELOS_NOTICIAS.md`.
 """
-from typing import Literal
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
+from typing import Annotated, Literal
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile, status
 
 from app.core.deps import DbSession, require_roles
 from app.core.errors import AppError
@@ -143,3 +143,69 @@ def listar_admin(db: DbSession, admin=Depends(require_roles("administrador")), p
 @router.put("/admin/noticias/{id}", response_model=NoticiaGestionOut)
 def editar_admin(id: int, datos: NoticiaEditar, db: DbSession, admin=Depends(require_roles("administrador"))):
     return service.editar_noticia(db,id,datos,admin.id)
+
+
+def _contenido_imagen(imagen: UploadFile) -> bytes:
+    contenido = imagen.file.read()
+    imagen.file.seek(0)
+    return contenido
+
+
+def _noticia_no_encontrada() -> AppError:
+    return AppError(
+        "La noticia no existe.",
+        status_code=status.HTTP_404_NOT_FOUND,
+        code="noticia_no_encontrada",
+    )
+
+
+@router.post("/admin/noticias/{id}/imagen", response_model=NoticiaGestionOut)
+def subir_imagen_admin(
+    id: int,
+    imagen: Annotated[UploadFile, File()],
+    db: DbSession,
+    admin=Depends(require_roles("administrador")),
+):
+    """Sube o reemplaza la imagen de una noticia (multipart, campo `imagen`).
+
+    Acepta JPG/PNG de hasta 2 MB. La imagen anterior se reemplaza y se borra
+    best-effort del almacenamiento.
+    """
+    noticia = service.noticia_editable(db, id)
+    if noticia is None:
+        raise _noticia_no_encontrada()
+    service.guardar_imagen_noticia(db, noticia, _contenido_imagen(imagen), id_administrador=admin.id)
+    return service.gestion_schema(noticia)
+
+
+@router.delete("/admin/noticias/{id}/imagen", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_imagen_admin(id: int, db: DbSession, admin=Depends(require_roles("administrador"))):
+    """Quita la imagen de una noticia (idempotente: 204 aunque no tuviera)."""
+    noticia = service.noticia_editable(db, id)
+    if noticia is None:
+        raise _noticia_no_encontrada()
+    service.quitar_imagen_noticia(db, noticia, id_administrador=admin.id)
+    return None
+
+
+@router.post("/admin/vuelos/{id}/noticia/imagen", response_model=NoticiaGestionOut)
+def subir_imagen_de_vuelo(
+    id: int,
+    imagen: Annotated[UploadFile, File()],
+    db: DbSession,
+    admin=Depends(require_roles("administrador")),
+):
+    """Sube o reemplaza la imagen de la noticia automatica de un vuelo.
+
+    La noticia se crea al programar el vuelo; esta ruta evita que el front tenga
+    que conocer su id despues de `POST /admin/vuelos`.
+    """
+    noticia = service.noticia_de_vuelo(db, id)
+    if noticia is None:
+        raise AppError(
+            "El vuelo no tiene una noticia asociada.",
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="noticia_no_encontrada",
+        )
+    service.guardar_imagen_noticia(db, noticia, _contenido_imagen(imagen), id_administrador=admin.id)
+    return service.gestion_schema(noticia)

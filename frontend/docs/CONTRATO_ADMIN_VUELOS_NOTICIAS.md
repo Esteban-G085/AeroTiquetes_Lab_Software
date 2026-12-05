@@ -50,6 +50,9 @@ puede mostrar un vuelo como `programado` hasta un minuto después de su hora de 
 | `PUT /noticias/suscripcion` | cliente | cuerpo `{ "correo" }` → `{ "suscrito": true, "correo" }`; `422 fields.correo` si no es un correo |
 | `DELETE /noticias/suscripcion` | cliente | `204` (idempotente) |
 | `POST /admin/noticias` | administrador | `201 Noticia`: publicar una noticia manual y avisar por correo a los suscriptores activos en segundo plano |
+| `POST /admin/noticias/{id}/imagen` | administrador | `200 Noticia`; multipart con campo `imagen` (JPG/PNG ≤ 2 MB). Reemplaza la imagen anterior |
+| `DELETE /admin/noticias/{id}/imagen` | administrador | `204` (idempotente) |
+| `POST /admin/vuelos/{id}/noticia/imagen` | administrador | `200 Noticia`; sube la imagen de la noticia automática del vuelo (evita buscar su id al programarlo) |
 | `DELETE /admin/noticias/{id}` | **solo administrador** | `204`; `404 noticia_no_encontrada` si el id no existe. Idempotente. Sin token `401`; cliente/root `403` |
 
 `Noticia`: `{ id, tipo: "vuelo", titulo: null, vuelo_id, origen: { ciudad, codigo }, destino: { ciudad, codigo }, salida, salida_zona, precio, moneda: "COP",
@@ -67,5 +70,8 @@ imagen_url: null, publicada_en, vigente_hasta, descuento_pct: null, precio_origi
   en `GET /noticias`, en `GET /noticias/{id}` (ahora `404`) y en los correos a suscriptores: ni al publicarla ni al programar otros vuelos se vuelve a enviar. La fila se conserva a propósito: `publicar_noticias_faltantes`
   no vuelve a crear la noticia automática del vuelo al reiniciar ni en el ciclo de 60 s; borrarla físicamente sí la regeneraría. Solo el rol `administrador`
   ve el botón «Eliminar» y puede llamar al endpoint (root y cliente reciben `403`). Es idempotente: repetir el `DELETE` devuelve `204`.
-* **Pendiente (decisión del PO, pregunta 6):** `imagen_url` sale siempre `null` (el front dibuja la portada con los códigos de la ruta). Subir una imagen alusiva
-  y las **promociones** (`tipo: "promocion"`, `descuento_pct`, `precio_original`) quedan para la Iteración 4.
+* **Imagen alusiva:** se sube como archivo desde el equipo (nunca como URL) con `POST /admin/noticias/{id}/imagen` o
+  `POST /admin/vuelos/{id}/noticia/imagen`. Se validan los *magic bytes* (JPG/PNG) y el tamaño (≤ 2 MB). `imagen_url` devuelve
+  `/static/noticias/...` en desarrollo o una URL firmada de Supabase en producción; si es `null`, el front dibuja la portada con los
+  códigos de la ruta. Al editar una noticia, la imagen no viaja en el JSON del `PUT`: se cambia o quita con los endpoints dedicados.
+  Las **promociones** (`tipo: "promocion"`, `descuento_pct`, `precio_original`) siguen fuera de esta entrega.

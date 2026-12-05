@@ -86,9 +86,10 @@ class Settings(BaseSettings):
     # --- Admin: vencimiento del enlace de primer ingreso (D6) ---
     ADMIN_INVITE_EXPIRE_HOURS: int = 48
 
-    # --- Imagen de perfil (D10) ---
+    # --- Imagenes (D10) ---
     MAX_IMAGE_SIZE_BYTES: int = 2 * 1024 * 1024  # 2 MB
     PERFILES_DIR: str = "static/perfiles"
+    NOTICIAS_DIR: str = "static/noticias"
 
     @property
     def is_sqlite(self) -> bool:

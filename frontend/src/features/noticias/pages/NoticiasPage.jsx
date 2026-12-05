@@ -6,6 +6,7 @@ import { PageHeader, BackLink } from '@/components/layout'
 import { ROLES } from '@/config/roles'
 import { useAuth } from '@/context/AuthContext'
 import { formatDate, formatPrice, formatTime } from '@/utils/format'
+import { resolveMediaUrl } from '@/utils/media'
 import {
   listarNoticias,
   estadoSuscripcion,
@@ -189,10 +190,11 @@ export default function NoticiasPage() {
               {noticias.map((n) => {
                 const ruta = rutaDe(n)
                 const zona = n.salida_zona || 'America/Bogota'
+                const imagen = resolveMediaUrl(n.imagen_url)
                 return (
                   <article key={n.id} className="not-card" aria-labelledby={`noticia-titulo-${n.id}`}>
-                    {n.imagen_url ? (
-                      <img src={n.imagen_url} alt="" className="not-card__imagen" />
+                    {imagen ? (
+                      <img src={imagen} alt="" className="not-card__imagen" />
                     ) : (
                       <div className="not-card__portada" aria-hidden="true">
                         <span>{n.origen?.codigo || 'AT'}</span>

@@ -42,6 +42,7 @@ beforeEach(() => {
   seedSession({ rol: 'administrador' })
   api.crearVuelo.mockResolvedValue(CREADO)
   api.obtenerVueloAdmin.mockResolvedValue(CREADO)
+  api.subirImagenNoticiaDeVuelo.mockResolvedValue({ id: 3, imagen_url: '/static/noticias/v.png' })
 })
 
 describe('ProgramarVueloPage (HU18)', () => {
@@ -95,5 +96,45 @@ describe('ProgramarVueloPage (HU18)', () => {
     enviar()
 
     expect(await screen.findByText('La fecha no puede ser anterior a hoy')).toBeInTheDocument()
+  })
+
+  it('sube la imagen opcional a la noticia del vuelo ya creado', async () => {
+    await abrir()
+    llenar()
+    const imagen = new File(['png'], 'vuelo.png', { type: 'image/png' })
+    fireEvent.change(screen.getByLabelText('Imagen para la noticia (opcional)'), {
+      target: { files: [imagen] },
+    })
+    enviar()
+
+    await waitFor(() => expect(api.subirImagenNoticiaDeVuelo).toHaveBeenCalledWith(CREADO.id, imagen))
+    expect(api.crearVuelo).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(/AT-0009.*programado correctamente/)).toBeInTheDocument()
+  })
+
+  it('si la imagen falla, conserva el vuelo y avisa', async () => {
+    api.subirImagenNoticiaDeVuelo.mockRejectedValue(new Error('sin storage'))
+    await abrir()
+    llenar()
+    fireEvent.change(screen.getByLabelText('Imagen para la noticia (opcional)'), {
+      target: { files: [new File(['png'], 'vuelo.png', { type: 'image/png' })] },
+    })
+    enviar()
+
+    expect(await screen.findByText(/imagen no se pudo subir/)).toBeInTheDocument()
+    expect(api.crearVuelo).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('Vuelo AT-0009')).toBeInTheDocument()
+  })
+
+  it('rechaza una imagen que no sea JPG/PNG o supere 2 MB', async () => {
+    await abrir()
+    llenar()
+    fireEvent.change(screen.getByLabelText('Imagen para la noticia (opcional)'), {
+      target: { files: [new File(['gif'], 'vuelo.gif', { type: 'image/gif' })] },
+    })
+    enviar()
+
+    expect(await screen.findByText('La imagen debe ser JPG o PNG.')).toBeInTheDocument()
+    expect(api.crearVuelo).not.toHaveBeenCalled()
   })
 })
